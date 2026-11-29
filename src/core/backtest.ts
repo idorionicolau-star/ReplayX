@@ -17,6 +17,11 @@ export interface BtTrade {
   /** Alvo ÷ risco da caixa (o RR que desenhaste) e o risco (distância ao stop) em ATR(14) na vela da entrada. */
   rr: number;
   riskAtr: number;
+  /** Custo da operação (spread + comissão, ida e volta) em R: custo ÷ risco. 0 sem custos. */
+  costR: number;
+  /** Preço de entrada e de stop (para exportar e para ver o tamanho do risco). */
+  entry: number;
+  stop: number;
 }
 
 export interface BtStats {
@@ -38,13 +43,22 @@ export interface BtStats {
   /** R acumulado depois de cada trade fechado (começa em 0). */
   curve: number[];
   boxes: number;
+  /** Resultado depois de custos: soma, média por trade e custo médio em R (0 sem custos). */
+  netR: number;
+  netAvgR: number | null;
+  avgCostR: number;
+}
+
+/** Opções do backtest: `cost(entry)` devolve o custo de uma operação em unidades de preço. */
+export interface BtOptions {
+  cost?: (entry: number) => number;
 }
 
 /**
  * Backtest a partir das caixas de posição (Longa/Curta) desenhadas: cada caixa conta com as velas até à sua margem direita,
  * como na própria caixa, e só entra na estatística depois de o preço tocar na entrada e chegar ao alvo ou ao stop.
  */
-export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar[]): BtStats {
+export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar[], opts: BtOptions = {}): BtStats {
   const trades: BtTrade[] = [];
   let pending = 0;
   let open = 0;
@@ -70,7 +84,8 @@ export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar
       const w = res.status === 'tp';
       const fi = Math.min(bars.length - 1, lowerBound(bars, res.fillTime));
       const a = atr[fi] || 0;
-      trades.push({ id: d.id, long, fillTime: res.fillTime, endTime: res.endTime, win: w, r: w ? Math.abs(target - entry) / risk : -1, rr: Math.abs(target - entry) / risk, riskAtr: a > 0 ? risk / a : 0 });
+      const costR = opts.cost ? Math.max(0, opts.cost(entry)) / risk : 0;
+      trades.push({ id: d.id, long, fillTime: res.fillTime, endTime: res.endTime, win: w, r: w ? Math.abs(target - entry) / risk : -1, rr: Math.abs(target - entry) / risk, riskAtr: a > 0 ? risk / a : 0, costR, entry, stop });
     }
   }
   trades.sort((a, b) => a.endTime - b.endTime);
@@ -97,6 +112,7 @@ export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar
     }
   }
   const wins = trades.filter((t) => t.win).length;
+  const costTotal = trades.reduce((a, t) => a + t.costR, 0);
   return {
     trades,
     wins,
@@ -112,6 +128,9 @@ export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar
     missed,
     curve,
     boxes,
+    netR: totalR - costTotal,
+    netAvgR: trades.length ? (totalR - costTotal) / trades.length : null,
+    avgCostR: trades.length ? costTotal / trades.length : 0,
   };
 }
 
@@ -126,8 +145,11 @@ export interface WhatIfRow {
   totalR: number;
   avgR: number | null;
   maxDrawdownR: number;
-  /** Acerto mínimo para não perder com este RR: 1 / (1 + RR). */
+  /** Acerto mínimo para não perder com este RR: 1 / (1 + RR); com custos (c em R por trade): (1 + c) / (1 + RR). */
   breakEven: number;
+  /** Depois de custos: soma e média por trade (iguais ao bruto sem custos). */
+  netTotalR: number;
+  netAvgR: number | null;
 }
 
 /**
@@ -136,8 +158,8 @@ export interface WhatIfRow {
  * só com o alvo noutro sítio. Só entram as caixas em que a entrada foi tocada, por isso o conjunto de trades é igual
  * em todas as linhas. Se a mesma vela toca no alvo e no stop, conta o stop.
  */
-export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs: readonly number[]): WhatIfRow[] {
-  const entries: { long: boolean; entry: number; stop: number; risk: number; from: Bar[] }[] = [];
+export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs: readonly number[], opts: BtOptions = {}): WhatIfRow[] {
+  const entries: { long: boolean; entry: number; stop: number; risk: number; costR: number; from: Bar[] }[] = [];
   for (const d of drawings) {
     if ((d.type !== 'long' && d.type !== 'short') || !d.data || d.points.length < 2 || d.hidden) continue;
     const long = d.type === 'long';
@@ -149,16 +171,16 @@ export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs
     const t1 = Math.max(t0, d.points[1].time);
     const base = positionOutcome(bars.slice(lowerBound(bars, t0), upperBound(bars, t1)), long, entry, stop, target);
     if (base.fillTime === null) continue; // sem entrada tocada (à espera ou sem entrada): não é trade
-    entries.push({ long, entry, stop, risk, from: bars.slice(lowerBound(bars, base.fillTime)) as Bar[] });
+    entries.push({ long, entry, stop, risk, costR: opts.cost ? Math.max(0, opts.cost(entry)) / risk : 0, from: bars.slice(lowerBound(bars, base.fillTime)) as Bar[] });
   }
   return rrs.map((rr) => {
-    const res: { end: number; r: number }[] = [];
+    const res: { end: number; r: number; c: number }[] = [];
     let open = 0;
     for (const e of entries) {
       const target = e.long ? e.entry + rr * e.risk : e.entry - rr * e.risk;
       const o = positionOutcome(e.from, e.long, e.entry, e.stop, target);
-      if (o.status === 'tp') res.push({ end: o.endTime ?? 0, r: rr });
-      else if (o.status === 'sl') res.push({ end: o.endTime ?? 0, r: -1 });
+      if (o.status === 'tp') res.push({ end: o.endTime ?? 0, r: rr, c: e.costR });
+      else if (o.status === 'sl') res.push({ end: o.endTime ?? 0, r: -1, c: e.costR });
       else open++;
     }
     res.sort((a, b) => a.end - b.end);
@@ -171,8 +193,12 @@ export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs
       dd = Math.max(dd, peak - total);
     }
     const wins = res.filter((t) => t.r > 0).length;
+    const costSum = res.reduce((a, t) => a + t.c, 0);
+    const avgCost = res.length ? costSum / res.length : 0;
     return {
       rr,
+      netTotalR: total - costSum,
+      netAvgR: res.length ? (total - costSum) / res.length : null,
       trades: res.length,
       wins,
       open,
@@ -180,7 +206,7 @@ export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs
       totalR: total,
       avgR: res.length ? total / res.length : null,
       maxDrawdownR: dd,
-      breakEven: 1 / (1 + rr),
+      breakEven: (1 + avgCost) / (1 + rr),
     };
   });
 }

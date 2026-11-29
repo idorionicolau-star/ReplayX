@@ -40,6 +40,10 @@ export interface SettingsState {
   chartStyle: string | null;
   /** Estilos do gráfico guardados pelo utilizador (versão clara e escura). */
   userPresets: ChartPreset[];
+  /** Custos no backtest das caixas: 'ref' usa a referência de conta raw típica; 'none' não desconta nada. */
+  costMode: 'none' | 'ref';
+  /** O teu custo por trade (spread + comissão ida e volta) por símbolo, na unidade do ativo (pips, pontos ou %). */
+  costOverride: Record<string, number>;
   timezone: string;
   upColor: string;
   downColor: string;
@@ -123,6 +127,8 @@ export const useSettings = create<SettingsState>()(
       theme: 'dark',
       chartStyle: null,
       userPresets: [],
+      costMode: 'ref',
+      costOverride: {},
       timezone: 'local',
       upColor: '#089981',
       downColor: '#f23645',

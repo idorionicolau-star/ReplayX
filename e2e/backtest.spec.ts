@@ -91,3 +91,57 @@ test('backtest: diário por sessão e "estou a seguir as mesmas regras?" abrem n
   await expect(page.getByTestId('replay-session')).toHaveText(/Ásia|Londres|Nova Iorque|Fora de horas/);
 });
 
+test('backtest: custos, líquido, semáforo da amostra, metades e exportar CSV', async ({ page }) => {
+  await enterAsGuest(page);
+  await chooseSymbol(page, 'SIM-FX', 'DEMO:SIMFX');
+  await waitBars(page, 300);
+  const canvas = (await page.locator('canvas').first().boundingBox())!;
+  // várias caixas no passado para haver trades fechados
+  for (let k = 0; k < 24; k++) {
+    await page.click(`[data-testid=fav-tool-${k % 2 ? 'short' : 'long'}]`);
+    const pt = await page.evaluate((k) => {
+      const c = [...(window as unknown as { __rxCharts: Map<string, { bars: { time: number; close: number }[]; timeToX(t: number): number; priceToY(p: number): number }> }).__rxCharts.values()][0];
+      const b = c.bars[c.bars.length - 30 - k * 9];
+      return { x: c.timeToX(b.time), y: c.priceToY(b.close) };
+    }, k);
+    await page.mouse.click(canvas.x + pt.x, canvas.y + pt.y);
+    await page.waitForTimeout(120);
+  }
+  await page.getByTestId('backtest-chip').click();
+  const panel = page.getByTestId('backtest-panel');
+  await expect(panel).toBeVisible();
+
+  // semáforo: com poucos trades diz que ainda não dá para concluir
+  await expect(page.getByTestId('bt-confidence')).toBeVisible();
+  await expect(page.getByTestId('bt-confidence')).toContainText('Acerto');
+
+  // custo: o SIM-FX não tem referência; ao pôr um valor aparece o líquido
+  await expect(page.getByTestId('bt-costs')).toBeVisible();
+  await expect(page.getByTestId('bt-net')).toHaveCount(0);
+  await page.getByTestId('bt-cost-input').fill('0.0005');
+  await page.getByTestId('bt-cost-input').press('Enter');
+  await expect(page.getByTestId('bt-net')).toBeVisible();
+  await expect(page.getByTestId('bt-net')).toContainText('Líquido');
+  // "Sem custos" desliga a referência mas o valor próprio fica
+  await page.getByTestId('bt-cost-mode').selectOption('none');
+  await expect(page.getByTestId('bt-net')).toBeVisible();
+  await page.getByTestId('bt-cost-input').fill('');
+  await page.getByTestId('bt-cost-input').press('Enter');
+  await expect(page.getByTestId('bt-net')).toHaveCount(0);
+
+  // metades
+  await page.getByTestId('bt-halves-toggle').click();
+  await expect(page.getByTestId('bt-halves')).toBeVisible();
+  await expect(page.getByTestId('bt-half-1')).toBeVisible();
+  await expect(page.getByTestId('bt-half-2')).toBeVisible();
+  await expect(page.getByTestId('bt-halves-msg')).not.toBeEmpty();
+
+  // exportar CSV
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('bt-export').click()]);
+  expect(download.suggestedFilename()).toMatch(/^replayx-trades-SIMFX-\d{4}-\d{2}-\d{2}\.csv$/);
+  const path = await download.path();
+  const text = (await import('node:fs')).readFileSync(path, 'utf8');
+  expect(text.split('\n')[0]).toBe('entrada_utc,fecho_utc,simbolo,direcao,entrada,stop,rr,resultado_R,custo_R,liquido_R,sessao,stop_atr');
+  expect(text.trim().split('\n').length).toBeGreaterThan(1);
+});
+
