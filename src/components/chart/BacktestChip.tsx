@@ -4,6 +4,8 @@ import { BarChart3, X } from 'lucide-react';
 import type { ChartController } from '@/chart/controller';
 import { computeBacktest, MIN_PER_SESSION, ruleConsistency, sessionJournal, whatIfRR, type BtStats, type Consistency, type SessionJournal, type WhatIfRow } from '@/core/backtest';
 import { sessionHours, sessionLabel } from '@/core/sessions';
+import { COST_UNIT_LABEL, costInPrice, resolveCost, type Cost } from '@/core/costs';
+import { compareHalves, MIN_HALF, MIN_VERDICT, sampleConfidence, tradesToCsv, type Confidence, type Halves } from '@/core/btInsights';
 import { useDrawings } from '@/store/drawings';
 import { useSettings } from '@/store/settings';
 import { fmtDateTime } from '@/lib/format';
@@ -39,8 +41,8 @@ function Curve({ curve }: { curve: number[] }) {
  * "E se o alvo fosse…?": as mesmas entradas e stops das caixas com outro RR. Só mexe no alvo, por isso mostra quanto
  * ganharias (ou perderias) com outro RR, sem refazer os trades.
  */
-function WhatIf({ rows }: { rows: WhatIfRow[] }) {
-  const best = rows.reduce<WhatIfRow | null>((b, r) => (r.trades && (!b || r.totalR > b.totalR) ? r : b), null);
+function WhatIf({ rows, net }: { rows: WhatIfRow[]; net: boolean }) {
+  const best = rows.reduce<WhatIfRow | null>((b, r) => (r.trades && (!b || (net ? r.netTotalR > b.netTotalR : r.totalR > b.totalR)) ? r : b), null);
   const n = rows[0]?.trades ?? 0;
   const open = Math.max(...rows.map((r) => r.open));
   return (
@@ -54,6 +56,7 @@ function WhatIf({ rows }: { rows: WhatIfRow[] }) {
             <th className="pl-2 font-normal" title={tr('Acerto mínimo para não perder com este alvo')}>{tr('Mín.')}</th>
             <th className="pl-2 font-normal">{tr('R total')}</th>
             <th className="pl-2 font-normal">{tr('R médio')}</th>
+            {net && <th className="pl-2 font-normal" title={tr('R médio depois de custos')}>{tr('Líq.')}</th>}
           </tr>
         </thead>
         <tbody>
@@ -64,6 +67,7 @@ function WhatIf({ rows }: { rows: WhatIfRow[] }) {
               <td className="text-muted">{Math.round(r.breakEven * 100)}%</td>
               <td className={r.totalR > 0 ? 'text-up' : r.totalR < 0 ? 'text-down' : undefined}>{r.trades ? `${signed(r.totalR, 1)}R` : '—'}</td>
               <td className={r.avgR === null ? undefined : r.avgR > 0 ? 'text-up' : 'text-down'}>{r.avgR === null ? '—' : `${signed(r.avgR)}R`}</td>
+              {net && <td className={r.netAvgR === null ? undefined : r.netAvgR > 0 ? 'text-up' : 'text-down'}>{r.netAvgR === null ? '—' : `${signed(r.netAvgR)}R`}</td>}
             </tr>
           ))}
         </tbody>
@@ -163,6 +167,120 @@ function ConsistencyView({ c, tz }: { c: Consistency; tz: string }) {
   );
 }
 
+/** Semáforo da amostra: o acerto verdadeiro está num intervalo; só há "vantagem provada" se ele passar o mínimo para não perder. */
+function ConfidenceView({ c }: { c: Confidence }) {
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const msg: Record<Confidence['verdict'], [string, string]> = {
+    few: [tr('Poucos trades (menos de {0}): ainda não dá para concluir.', MIN_VERDICT), 'text-muted'],
+    unproven: [tr('Vantagem ainda não provada: o acerto pode estar abaixo do mínimo.'), 'text-warn'],
+    proven: [tr('Vantagem provada (95%): mesmo no pior caso o acerto passa o mínimo.'), 'text-up'],
+    negative: [tr('Abaixo do mínimo: nem no melhor caso o acerto chega para não perder.'), 'text-down'],
+  };
+  return (
+    <div className="mt-2 rounded-md border border-line p-2 text-[11px]" data-testid="bt-confidence">
+      <div className="tnum">
+        {tr('Acerto')} <b>{pct(c.hitRate)}</b> <span className="text-muted">({pct(c.lo)}–{pct(c.hi)})</span> · {tr('mínimo')} <b>{pct(c.breakEven)}</b>
+      </div>
+      <div className={cn('mt-0.5 font-medium', msg[c.verdict][1])} data-testid={`bt-verdict-${c.verdict}`}>
+        {msg[c.verdict][0]}
+      </div>
+      <p className="mt-1 text-[10px] leading-snug text-faint">{tr('Intervalo de 95% para o acerto verdadeiro com {0} trades. O mínimo conta o RR habitual (1:{1}) e os custos.', c.n, c.medianRR.toFixed(2).replace('.', ','))}</p>
+    </div>
+  );
+}
+
+/** As primeiras contra as últimas operações: o resultado mantém-se com o tempo? */
+function HalvesView({ h }: { h: Halves }) {
+  const row = (label: string, r: Halves['first'], id: string) => (
+    <tr className="text-right" data-testid={id}>
+      <td className="text-left">{label}</td>
+      <td className="pl-2">{r.trades}</td>
+      <td className="pl-2">{r.hitRate === null ? '—' : `${Math.round(r.hitRate * 100)}%`}</td>
+      <td className={cn('pl-2', r.netAvgR === null ? undefined : r.netAvgR > 0 ? 'text-up' : 'text-down')}>{r.netAvgR === null ? '—' : `${signed(r.netAvgR)}R`}</td>
+    </tr>
+  );
+  let msg = '';
+  if (!h.enough) msg = tr('Cada metade precisa de pelo menos {0} trades para comparar.', MIN_HALF);
+  else if (h.delta !== null && h.delta < -0.15) msg = tr('A 2.ª metade rende {0}R a menos por trade: o resultado pode estar a perder força.', Math.abs(h.delta).toFixed(2));
+  else if (h.delta !== null && h.delta > 0.15) msg = tr('A 2.ª metade rende {0}R a mais por trade.', h.delta.toFixed(2));
+  else msg = tr('As duas metades dão resultados parecidos: o resultado mantém-se.');
+  return (
+    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-halves">
+      <div className="mb-1 text-[11px] font-semibold">{tr('Primeira metade contra a segunda')}</div>
+      <table className="w-full text-[11px] tnum">
+        <thead className="text-muted">
+          <tr className="text-right">
+            <th className="text-left font-normal"></th>
+            <th className="pl-2 font-normal" title="Trades">{tr('Nº')}</th>
+            <th className="pl-2 font-normal">{tr('Acerto')}</th>
+            <th className="pl-2 font-normal" title={tr('R médio depois de custos')}>{tr('R méd.')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {row(tr('1.ª metade'), h.first, 'bt-half-1')}
+          {row(tr('2.ª metade'), h.second, 'bt-half-2')}
+        </tbody>
+      </table>
+      <p className={cn('mt-1.5 text-[11px]', h.enough && h.delta !== null && h.delta < -0.15 ? 'text-warn' : 'text-muted')} data-testid="bt-halves-msg">
+        {msg}
+      </p>
+      <p className="mt-1 text-[10px] leading-snug text-faint">{tr('Por data de fecho dos trades. Se afinaste a regra a olhar para os primeiros, a segunda metade é o teste a sério.')}</p>
+    </div>
+  );
+}
+
+/** Custo por trade: spread + comissão de ida e volta, na unidade do ativo. */
+function CostRow({ sym, cost, custom }: { sym: NonNullable<ChartController['symbol']>; cost: Cost | null; custom: boolean }) {
+  const mode = useSettings((s) => s.costMode);
+  const override = useSettings((s) => s.costOverride);
+  const set = useSettings((s) => s.set);
+  const unit = cost?.unit ?? (sym.assetClass === 'forex' ? 'pips' : sym.assetClass === 'crypto' || sym.assetClass === 'stocks' ? 'pct' : 'price');
+  const [txt, setTxt] = useState<string | null>(null);
+  const shown = txt ?? (cost ? String(cost.value) : '');
+  const commit = () => {
+    const raw = (txt ?? '').trim().replace(',', '.');
+    setTxt(null);
+    const next = { ...override };
+    if (!raw) delete next[sym.id];
+    else {
+      const v = Number(raw);
+      if (!Number.isFinite(v) || v < 0) return;
+      next[sym.id] = v;
+    }
+    set({ costOverride: next });
+  };
+  return (
+    <div className="mt-2 rounded-md border border-line p-2 text-[11px]" data-testid="bt-costs">
+      <div className="flex items-center gap-1.5">
+        <span className="font-medium">{tr('Custo por trade')}</span>
+        <input
+          inputMode="decimal"
+          value={shown}
+          onChange={(e) => setTxt(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          placeholder="0"
+          className="h-6 w-16 rounded border border-line bg-transparent px-1 text-right tnum"
+          aria-label={tr('Custo por trade')}
+          data-testid="bt-cost-input"
+        />
+        <span className="text-muted">{COST_UNIT_LABEL[unit]}</span>
+        <select value={mode} onChange={(e) => set({ costMode: e.target.value as 'none' | 'ref' })} className="ml-auto h-6 rounded border border-line bg-transparent px-1" data-testid="bt-cost-mode" aria-label={tr('Origem do custo')}>
+          <option value="ref">{tr('Referência')}</option>
+          <option value="none">{tr('Sem custos')}</option>
+        </select>
+      </div>
+      <p className="mt-1 text-[10px] leading-snug text-faint">
+        {custom
+          ? tr('O teu valor para este símbolo (ida e volta: spread + comissão). Apaga o campo para voltar à referência.')
+          : cost
+            ? tr('Referência de conta raw típica (ida e volta: spread + comissão), não a da tua corretora ou firma: confirma na especificação do símbolo e põe o teu valor.')
+            : tr('Sem valor de referência para este símbolo: mede o spread + comissão (ida e volta) na tua plataforma e põe-no aqui.')}
+      </p>
+    </div>
+  );
+}
+
 function Kpi({ label, value, tone }: { label: string; value: string; tone?: 'up' | 'down' }) {
   return (
     <div className="rounded-md bg-hover/60 px-2 py-1.5">
@@ -181,7 +299,9 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const tz = useSettings((s) => s.timezone);
   const drawings = useDrawings((s) => s.bySymbol[symbolId] ?? EMPTY);
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<'whatif' | 'sessions' | 'consistency' | null>(null);
+  const [view, setView] = useState<'whatif' | 'sessions' | 'consistency' | 'halves' | null>(null);
+  const costMode = useSettings((s) => s.costMode);
+  const costOverride = useSettings((s) => s.costOverride);
   const [key, setKey] = useState('');
   useEffect(() => {
     const id = setInterval(() => {
@@ -192,8 +312,13 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
     }, 500);
     return () => clearInterval(id);
   }, [ctrl]);
-  const stats: BtStats = useMemo(() => computeBacktest(drawings, ctrl.bars), [drawings, ctrl, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => (open && view === 'whatif' ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR) : null), [open, view, drawings, ctrl, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sym = ctrl.symbol;
+  const { cost, custom } = useMemo(() => resolveCost(sym, costMode, costOverride), [sym, costMode, costOverride]);
+  const costFn = useMemo(() => (cost && sym ? (entry: number) => costInPrice(cost, sym, entry) : undefined), [cost, sym]);
+  const stats: BtStats = useMemo(() => computeBacktest(drawings, ctrl.bars, { cost: costFn }), [drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => (open && view === 'whatif' ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR, { cost: costFn }) : null), [open, view, drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const confidence = useMemo(() => (open ? sampleConfidence(stats.trades) : null), [open, stats]);
+  const halves = useMemo(() => (open && view === 'halves' ? compareHalves(stats.trades) : null), [open, view, stats]);
   const sessions = useMemo(() => (open && view === 'sessions' ? sessionJournal(stats.trades) : null), [open, view, stats]);
   const consistency = useMemo(() => (open && view === 'consistency' ? ruleConsistency(stats.trades) : null), [open, view, stats]);
   if (!enabled || stats.boxes === 0) return null;
@@ -238,6 +363,15 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
             <Kpi label={tr('À espera')} value={String(stats.pending)} />
             <Kpi label={tr('Sem entrada')} value={String(stats.missed)} />
           </div>
+          {stats.avgCostR > 0 && closed > 0 && (
+            <div className="mt-1.5 grid grid-cols-3 gap-1.5" data-testid="bt-net">
+              <Kpi label={tr('Líquido (com custos)')} value={`${signed(stats.netR)}R`} tone={stats.netR > 0 ? 'up' : stats.netR < 0 ? 'down' : undefined} />
+              <Kpi label={tr('Líquido por trade')} value={stats.netAvgR === null ? '—' : `${signed(stats.netAvgR)}R`} tone={stats.netAvgR === null ? undefined : stats.netAvgR > 0 ? 'up' : 'down'} />
+              <Kpi label={tr('Custo por trade')} value={`${stats.avgCostR.toFixed(2)}R`} />
+            </div>
+          )}
+          {confidence && <ConfidenceView c={confidence} />}
+          {sym && <CostRow sym={sym} cost={cost} custom={custom} />}
           {stats.open > 0 && <div className="mt-1.5 text-[11px] text-muted">{stats.open} {stats.open === 1 ? tr('caixa aberta') : tr('caixas abertas')} {tr('(entrou, ainda sem alvo nem stop).')}</div>}
           <div className="mt-2 text-[11px] text-muted">{tr('R acumulado')}</div>
           <Curve curve={stats.curve} />
@@ -265,6 +399,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
                   ['whatif', tr('E se o alvo fosse…?')],
                   ['sessions', tr('Diário por sessão')],
                   ['consistency', tr('Estou a seguir as mesmas regras?')],
+                  ['halves', tr('Primeira metade contra a segunda')],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -281,9 +416,30 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
               ))}
             </div>
           )}
-          {rows && <WhatIf rows={rows} />}
+          {rows && <WhatIf rows={rows} net={stats.avgCostR > 0} />}
+          {halves && <HalvesView h={halves} />}
           {sessions && <Sessions j={sessions} />}
           {consistency && <ConsistencyView c={consistency} tz={tz} />}
+          {closed > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const blob = new Blob([tradesToCsv(stats.trades, sym?.name ?? symbolId)], { type: 'text/csv;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `replayx-trades-${(sym?.name ?? 'simbolo').replace(/[^A-Za-z0-9]/g, '')}-${new Date().toISOString().slice(0, 10)}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}
+              className="mt-1 w-full rounded-md border border-line px-2 py-1 text-left text-[12px] font-medium hover:bg-hover"
+              data-testid="bt-export"
+            >
+              ⬇ {tr('Exportar os trades (CSV)')}
+            </button>
+          )}
           <p className="mt-2 text-[10px] leading-snug text-faint">{tr('Conta só as caixas em que o preço tocou na entrada e depois chegou ao alvo (+RR) ou ao stop (−1R); se a mesma vela toca nos dois, conta o stop. Vale para este símbolo e para as velas até à margem direita de cada caixa.')}</p>
         </div>
       )}

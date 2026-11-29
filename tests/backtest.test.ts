@@ -129,7 +129,7 @@ describe('e se o alvo fosse… (mesmas entradas e stops, outro RR)', () => {
 
 const H = 3600;
 const DAY0 = 1_700_000_000 - (1_700_000_000 % 86400); // 00:00 UTC
-const trade = (id: string, hour: number, r: number, rr = 1, riskAtr = 2): BtTrade => ({ id, long: true, fillTime: DAY0 + hour * H, endTime: DAY0 + hour * H + 600, r, win: r > 0, rr, riskAtr });
+const trade = (id: string, hour: number, r: number, rr = 1, riskAtr = 2): BtTrade => ({ id, long: true, fillTime: DAY0 + hour * H, endTime: DAY0 + hour * H + 600, r, win: r > 0, rr, riskAtr, costR: 0, entry: 100, stop: 95 });
 
 describe('sessões', () => {
   it('a hora UTC decide a sessão', () => {
