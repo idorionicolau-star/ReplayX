@@ -41,7 +41,7 @@ test('replay: os desenhos à frente do cursor (e a caixa de posição) não salt
   await page.evaluate(() => {
     const c = [...(window as any).__rxCharts.values()][0];
     let g = 0;
-    for (let i = 1; i < c.bars.length; i++) if (c.bars[i].time - c.bars[i - 1].time > 86400) g = i;
+    for (let i = 1; i < c.bars.length; i++) if (c.bars[i].time - c.bars[i - 1].time > 86400 && i <= c.bars.length - 60) g = i;
     c.chart.timeScale().setVisibleLogicalRange({ from: g - 20, to: Math.min(c.bars.length + 5, g + 75) });
   });
   await page.waitForTimeout(400);
@@ -50,7 +50,7 @@ test('replay: os desenhos à frente do cursor (e a caixa de posição) não salt
     const c = [...(window as any).__rxCharts.values()][0];
     const b0 = c.bars;
     let g = 0; // o último fim de semana sem velas
-    for (let i = 1; i < b0.length; i++) if (b0[i].time - b0[i - 1].time > 86400) g = i;
+    for (let i = 1; i < b0.length; i++) if (b0[i].time - b0[i - 1].time > 86400 && i <= b0.length - 60) g = i;
     const a = b0[g + 5], b = b0[Math.min(b0.length - 5, g + 45)];
     return { a: { x: c.timeToX(a.time), y: c.priceToY(a.high) }, b: { x: c.timeToX(b.time), y: c.priceToY(b.high) } };
   });
@@ -63,11 +63,11 @@ test('replay: os desenhos à frente do cursor (e a caixa de posição) não salt
   await page.mouse.click(canvas.x + pts.b.x + 30, canvas.y + pts.b.y + 50);
   await page.waitForTimeout(300);
   // replay a partir de 6 velas antes do fim de semana
-  const startT = await page.evaluate(() => { const c = [...(window as any).__rxCharts.values()][0]; const b = c.bars; let g = 0; for (let i = 1; i < b.length; i++) if (b[i].time - b[i - 1].time > 86400) g = i; return b[g - 6].time; });
+  const startT = await page.evaluate(() => { const c = [...(window as any).__rxCharts.values()][0]; const b = c.bars; let g = 0; for (let i = 1; i < b.length; i++) if (b[i].time - b[i - 1].time > 86400 && i <= b.length - 60) g = i; return b[g - 6].time; });
   await page.evaluate(() => {
     const c = [...(window as any).__rxCharts.values()][0];
     let g = 0;
-    for (let i = 1; i < c.bars.length; i++) if (c.bars[i].time - c.bars[i - 1].time > 86400) g = i;
+    for (let i = 1; i < c.bars.length; i++) if (c.bars[i].time - c.bars[i - 1].time > 86400 && i <= c.bars.length - 60) g = i;
     c.chart.timeScale().setVisibleLogicalRange({ from: g - 40, to: g + 40 });
   });
   await page.waitForTimeout(300);

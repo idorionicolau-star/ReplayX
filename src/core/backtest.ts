@@ -2,6 +2,8 @@ import type { Bar } from './types';
 import { lowerBound, upperBound } from './bars';
 import type { Drawing } from '@/chart/drawings/types';
 import { positionOutcome } from '@/chart/drawings/positionOutcome';
+import { atrFilled } from './indicators/apocalypse';
+import { sessionOf, SESSION_IDS, type SessionId } from './sessions';
 
 export interface BtTrade {
   id: string;
@@ -12,6 +14,9 @@ export interface BtTrade {
   /** Resultado em R: alvo = +(alvo/risco), stop = −1. */
   r: number;
   win: boolean;
+  /** Alvo ÷ risco da caixa (o RR que desenhaste) e o risco (distância ao stop) em ATR(14) na vela da entrada. */
+  rr: number;
+  riskAtr: number;
 }
 
 export interface BtStats {
@@ -45,6 +50,7 @@ export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar
   let open = 0;
   let missed = 0;
   let boxes = 0;
+  const atr = bars.length ? atrFilled(bars, 14) : [];
   for (const d of drawings) {
     if ((d.type !== 'long' && d.type !== 'short') || !d.data || d.points.length < 2 || d.hidden) continue;
     boxes++;
@@ -62,7 +68,9 @@ export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar
     else if (res.status === 'open') open++;
     else if (res.fillTime !== null && res.endTime !== null) {
       const w = res.status === 'tp';
-      trades.push({ id: d.id, long, fillTime: res.fillTime, endTime: res.endTime, win: w, r: w ? Math.abs(target - entry) / risk : -1 });
+      const fi = Math.min(bars.length - 1, lowerBound(bars, res.fillTime));
+      const a = atr[fi] || 0;
+      trades.push({ id: d.id, long, fillTime: res.fillTime, endTime: res.endTime, win: w, r: w ? Math.abs(target - entry) / risk : -1, rr: Math.abs(target - entry) / risk, riskAtr: a > 0 ? risk / a : 0 });
     }
   }
   trades.sort((a, b) => a.endTime - b.endTime);
@@ -175,4 +183,115 @@ export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs
       breakEven: 1 / (1 + rr),
     };
   });
+}
+
+/** Uma sessão no diário: como correram os trades que entraram nela. */
+export interface SessionRow {
+  id: SessionId;
+  trades: number;
+  wins: number;
+  hitRate: number | null;
+  totalR: number;
+  avgR: number | null;
+}
+
+export interface SessionJournal {
+  rows: SessionRow[];
+  /** Sessões com trades suficientes (MIN_PER_SESSION) para comparar: a que mais e a que menos rendeu (por R total). */
+  best: SessionId | null;
+  worst: SessionId | null;
+}
+
+/** Trades por sessão na sessão podem enganar: só se compara com este mínimo. */
+export const MIN_PER_SESSION = 3;
+
+/** Diário por sessão: agrupa os trades pela hora (UTC) em que a entrada foi tocada. */
+export function sessionJournal(trades: readonly BtTrade[]): SessionJournal {
+  const rows: SessionRow[] = SESSION_IDS.map((id) => {
+    const mine = trades.filter((t) => sessionOf(t.fillTime) === id);
+    const wins = mine.filter((t) => t.win).length;
+    const totalR = mine.reduce((a, t) => a + t.r, 0);
+    return { id, trades: mine.length, wins, hitRate: mine.length ? wins / mine.length : null, totalR, avgR: mine.length ? totalR / mine.length : null };
+  });
+  const ranked = rows.filter((r) => r.trades >= MIN_PER_SESSION && r.avgR !== null);
+  if (ranked.length < 2) return { rows, best: null, worst: null };
+  const byAvg = [...ranked].sort((a, b) => (b.avgR ?? 0) - (a.avgR ?? 0));
+  return { rows, best: byAvg[0].id, worst: byAvg[byAvg.length - 1].id };
+}
+
+/** Um trade que foge ao teu padrão: o que destoou. */
+export interface Deviation {
+  id: string;
+  fillTime: number;
+  long: boolean;
+  r: number;
+  /** `rr`: alvo/risco diferente do habitual; `risk`: stop muito maior ou menor do que o habitual (em ATR). */
+  reasons: ('rr' | 'risk')[];
+}
+
+export interface Consistency {
+  /** Trades fechados avaliados; com menos de MIN_CONSISTENCY não se avalia. */
+  total: number;
+  enough: boolean;
+  /** Valores habituais (medianas) e quantos trades seguem o padrão. */
+  medianRR: number | null;
+  medianRiskAtr: number | null;
+  followed: number;
+  /** Fração dos trades que seguem o padrão (0 a 1). */
+  score: number | null;
+  deviations: Deviation[];
+  /** R médio dos que seguem o padrão e dos que fogem dele (para ver se vale a pena ser consistente). */
+  avgRFollowed: number | null;
+  avgRDeviated: number | null;
+}
+
+export const MIN_CONSISTENCY = 5;
+/** O RR pode variar até 20% da mediana e o stop (em ATR) entre metade e o dobro. */
+const RR_TOL = 0.2;
+const RISK_LOW = 0.5;
+const RISK_HIGH = 2;
+
+const median = (v: number[]): number => {
+  const a = [...v].sort((x, y) => x - y);
+  const m = Math.floor(a.length / 2);
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+};
+
+/**
+ * Estás a seguir as mesmas regras? Só mede o que as caixas mostram: o RR desenhado e o tamanho do stop em ATR.
+ * O padrão é a mediana dos teus próprios trades; um trade foge ao padrão se o RR difere mais de 20% ou o stop é
+ * menos de metade ou mais do dobro do habitual. Não sabe onde entraste em relação à estrutura (a regra dos 50%).
+ */
+export function ruleConsistency(trades: readonly BtTrade[]): Consistency {
+  const total = trades.length;
+  if (total < MIN_CONSISTENCY) {
+    return { total, enough: false, medianRR: null, medianRiskAtr: null, followed: 0, score: null, deviations: [], avgRFollowed: null, avgRDeviated: null };
+  }
+  const medianRR = median(trades.map((t) => t.rr));
+  const withAtr = trades.filter((t) => t.riskAtr > 0);
+  const medianRiskAtr = withAtr.length ? median(withAtr.map((t) => t.riskAtr)) : null;
+  const deviations: Deviation[] = [];
+  const ok: BtTrade[] = [];
+  const bad: BtTrade[] = [];
+  for (const t of trades) {
+    const reasons: Deviation['reasons'] = [];
+    if (medianRR > 0 && Math.abs(t.rr / medianRR - 1) > RR_TOL) reasons.push('rr');
+    if (medianRiskAtr && t.riskAtr > 0 && (t.riskAtr < medianRiskAtr * RISK_LOW || t.riskAtr > medianRiskAtr * RISK_HIGH)) reasons.push('risk');
+    if (reasons.length) {
+      deviations.push({ id: t.id, fillTime: t.fillTime, long: t.long, r: t.r, reasons });
+      bad.push(t);
+    } else ok.push(t);
+  }
+  const avg = (v: BtTrade[]) => (v.length ? v.reduce((a, t) => a + t.r, 0) / v.length : null);
+  return {
+    total,
+    enough: true,
+    medianRR,
+    medianRiskAtr,
+    followed: ok.length,
+    score: ok.length / total,
+    deviations: deviations.sort((a, b) => b.fillTime - a.fillTime),
+    avgRFollowed: avg(ok),
+    avgRDeviated: avg(bad),
+  };
 }

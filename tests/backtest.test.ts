@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computeBacktest, whatIfRR } from '@/core/backtest';
+import { computeBacktest, ruleConsistency, sessionJournal, whatIfRR, type BtTrade } from '@/core/backtest';
+import { sessionOf } from '@/core/sessions';
 import type { Bar } from '@/core/types';
 import type { Drawing } from '@/chart/drawings/types';
 
@@ -123,5 +124,71 @@ describe('e se o alvo fosse… (mesmas entradas e stops, outro RR)', () => {
     expect(rows.map((r) => r.open)).toEqual([0, 0, 1]); // 1:20 (alvo 200): ainda sem alvo nem stop
     expect(rows[1].totalR).toBeCloseTo(10);
     expect(rows[2].breakEven).toBeCloseTo(1 / 21);
+  });
+});
+
+const H = 3600;
+const DAY0 = 1_700_000_000 - (1_700_000_000 % 86400); // 00:00 UTC
+const trade = (id: string, hour: number, r: number, rr = 1, riskAtr = 2): BtTrade => ({ id, long: true, fillTime: DAY0 + hour * H, endTime: DAY0 + hour * H + 600, r, win: r > 0, rr, riskAtr });
+
+describe('sessões', () => {
+  it('a hora UTC decide a sessão', () => {
+    const at = (h: number, m = 0) => sessionOf(DAY0 + h * H + m * 60);
+    expect([at(0), at(6, 59), at(7), at(11, 59), at(12), at(15, 59), at(16), at(20, 59), at(21), at(23, 59)]).toEqual(['asia', 'asia', 'london', 'london', 'overlap', 'overlap', 'ny', 'ny', 'off', 'off']);
+  });
+  it('diário por sessão: soma, acerto e a melhor e a pior (só com trades suficientes)', () => {
+    const ts = [
+      trade('1', 8, 1), trade('2', 9, 1), trade('3', 10, 1), trade('4', 10.5, -1), // Londres: 3G 1P, +2R
+      trade('5', 17, -1), trade('6', 18, -1), trade('7', 19, 1), // NY: 1G 2P, −1R
+      trade('8', 2, 1), // Ásia: só 1 trade → não entra na comparação
+    ];
+    const j = sessionJournal(ts);
+    const by = Object.fromEntries(j.rows.map((r) => [r.id, r]));
+    expect(by.london).toMatchObject({ trades: 4, wins: 3 });
+    expect(by.london.totalR).toBeCloseTo(2);
+    expect(by.ny.totalR).toBeCloseTo(-1);
+    expect(by.overlap.trades).toBe(0);
+    expect(by.overlap.hitRate).toBeNull();
+    expect(j.best).toBe('london');
+    expect(j.worst).toBe('ny');
+    // com uma só sessão comparável não há melhor nem pior
+    expect(sessionJournal([trade('a', 8, 1), trade('b', 9, 1), trade('c', 10, -1)]).best).toBeNull();
+  });
+  it('o trade do backtest guarda o RR e o stop em ATR', () => {
+    const bars = Array.from({ length: 30 }, (_, i) => bar(i + 1, 99 + (i % 2), 101 + (i % 2)));
+    const s = computeBacktest([box('A', 'long', 20, 24, 100, 95, 110)], bars.map((b, i) => (i === 21 ? bar(b.time, 99, 112) : b)));
+    expect(s.trades[0].rr).toBeCloseTo(2);
+    expect(s.trades[0].riskAtr).toBeGreaterThan(0);
+  });
+});
+
+describe('consistência das regras', () => {
+  it('com poucos trades não avalia', () => {
+    const c = ruleConsistency([trade('1', 8, 1), trade('2', 9, 1)]);
+    expect(c.enough).toBe(false);
+    expect(c.score).toBeNull();
+  });
+  it('mede quantos trades seguem o RR e o stop habituais e aponta os que fogem', () => {
+    const ts = [
+      ...Array.from({ length: 8 }, (_, i) => trade(`ok${i}`, 8 + i, i % 2 ? 1 : -1, 1, 2)),
+      trade('rr', 12, 1, 2, 2), // RR 2 contra o habitual 1
+      trade('stop', 13, -1, 1, 6), // stop 3× maior
+    ];
+    const c = ruleConsistency(ts);
+    expect(c.enough).toBe(true);
+    expect(c.total).toBe(10);
+    expect(c.medianRR).toBeCloseTo(1);
+    expect(c.medianRiskAtr).toBeCloseTo(2);
+    expect(c.followed).toBe(8);
+    expect(c.score).toBeCloseTo(0.8);
+    expect(c.deviations.map((d) => d.id).sort()).toEqual(['rr', 'stop']);
+    expect(c.deviations.find((d) => d.id === 'rr')!.reasons).toEqual(['rr']);
+    expect(c.deviations.find((d) => d.id === 'stop')!.reasons).toEqual(['risk']);
+    expect(c.avgRDeviated).toBeCloseTo(0);
+  });
+  it('tudo igual = 100%', () => {
+    const c = ruleConsistency(Array.from({ length: 6 }, (_, i) => trade(`t${i}`, 8 + i, 1)));
+    expect(c.score).toBe(1);
+    expect(c.deviations).toHaveLength(0);
   });
 });
