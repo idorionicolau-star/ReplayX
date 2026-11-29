@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, X } from 'lucide-react';
 import type { ChartController } from '@/chart/controller';
-import { computeBacktest, whatIfRR, type BtStats, type WhatIfRow } from '@/core/backtest';
+import { computeBacktest, MIN_PER_SESSION, ruleConsistency, sessionJournal, whatIfRR, type BtStats, type Consistency, type SessionJournal, type WhatIfRow } from '@/core/backtest';
+import { sessionHours, sessionLabel } from '@/core/sessions';
 import { useDrawings } from '@/store/drawings';
 import { useSettings } from '@/store/settings';
 import { fmtDateTime } from '@/lib/format';
@@ -49,10 +50,10 @@ function WhatIf({ rows }: { rows: WhatIfRow[] }) {
         <thead className="text-muted">
           <tr className="text-right">
             <th className="text-left font-normal">{tr('Alvo')}</th>
-            <th className="font-normal">{tr('Acerto')}</th>
-            <th className="font-normal" title={tr('Acerto mínimo para não perder com este alvo')}>{tr('Mín.')}</th>
-            <th className="font-normal">{tr('R total')}</th>
-            <th className="font-normal">{tr('R médio')}</th>
+            <th className="pl-2 font-normal">{tr('Acerto')}</th>
+            <th className="pl-2 font-normal" title={tr('Acerto mínimo para não perder com este alvo')}>{tr('Mín.')}</th>
+            <th className="pl-2 font-normal">{tr('R total')}</th>
+            <th className="pl-2 font-normal">{tr('R médio')}</th>
           </tr>
         </thead>
         <tbody>
@@ -76,6 +77,92 @@ function WhatIf({ rows }: { rows: WhatIfRow[] }) {
   );
 }
 
+/** Diário por sessão: em que sessão rendes mais e em qual menos (pela hora UTC da entrada). */
+function Sessions({ j }: { j: SessionJournal }) {
+  const total = j.rows.reduce((a, r) => a + r.trades, 0);
+  return (
+    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-sessions">
+      <div className="mb-1 text-[11px] font-semibold">{tr('Diário por sessão')}</div>
+      <table className="w-full text-[11px] tnum">
+        <thead className="text-muted">
+          <tr className="text-right">
+            <th className="text-left font-normal">{tr('Sessão')}</th>
+            <th className="pl-2 font-normal" title="Trades">{tr('Nº')}</th>
+            <th className="pl-2 font-normal">{tr('Acerto')}</th>
+            <th className="pl-2 font-normal">{tr('R tot.')}</th>
+            <th className="pl-2 font-normal">{tr('R méd.')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {j.rows.map((r) => (
+            <tr key={r.id} className={cn('text-right', (j.best === r.id || j.worst === r.id) && 'font-semibold')} data-testid={`bt-session-${r.id}`}>
+              <td className="py-0.5 text-left leading-tight">
+                {sessionLabel(r.id)}
+                {j.best === r.id && <span className="ml-1 text-up" title={tr('A que mais rendeu (R médio)')}>▲</span>}
+                {j.worst === r.id && <span className="ml-1 text-down" title={tr('A que menos rendeu (R médio)')}>▼</span>}
+                <div className="text-[10px] font-normal text-muted">{sessionHours(r.id)} UTC</div>
+              </td>
+              <td className="pl-2">{r.trades}</td>
+              <td className="pl-2">{r.hitRate === null ? '—' : `${Math.round(r.hitRate * 100)}%`}</td>
+              <td className={cn('pl-2', r.totalR > 0 ? 'text-up' : r.totalR < 0 ? 'text-down' : undefined)}>{r.trades ? `${signed(r.totalR, 1)}R` : '—'}</td>
+              <td className={cn('pl-2', r.avgR === null ? undefined : r.avgR > 0 ? 'text-up' : 'text-down')}>{r.avgR === null ? '—' : `${signed(r.avgR)}R`}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-1.5 text-[10px] leading-snug text-faint">
+        {tr('Pela hora UTC em que a entrada foi tocada; as horas das sessões são aproximadas (mudam uma hora com o horário de verão). ▲ rendeu mais e ▼ rendeu menos, só entre sessões com {0} trades ou mais.', MIN_PER_SESSION)}
+        {total < 30 && ` ${tr('Com menos de 30 trades, a diferença entre sessões pode ser só sorte.')}`}
+      </p>
+    </div>
+  );
+}
+
+/** Estás a seguir as mesmas regras? Compara cada trade com o teu padrão (RR e tamanho do stop). */
+function ConsistencyView({ c, tz }: { c: Consistency; tz: string }) {
+  if (!c.enough) {
+    return (
+      <div className="mt-2 rounded-md border border-line p-2 text-[11px] text-muted" data-testid="bt-consistency">
+        {tr('Precisa de pelo menos {0} trades fechados para avaliar a consistência (há {1}).', 5, c.total)}
+      </div>
+    );
+  }
+  const pct = Math.round((c.score ?? 0) * 100);
+  const reason = (r: 'rr' | 'risk') => (r === 'rr' ? tr('RR diferente') : tr('stop fora do habitual'));
+  return (
+    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-consistency">
+      <div className="mb-1 flex items-baseline justify-between">
+        <span className="text-[11px] font-semibold">{tr('Estou a seguir as mesmas regras?')}</span>
+        <span className={cn('text-[13px] font-semibold tnum', pct >= 85 ? 'text-up' : pct >= 60 ? 'text-warn' : 'text-down')} data-testid="bt-consistency-score">
+          {pct}%
+        </span>
+      </div>
+      <p className="text-[11px] text-muted">{tr('{0} de {1} trades seguem o teu padrão.', c.followed, c.total)}</p>
+      <ul className="mt-1 space-y-0.5 text-[11px] tnum">
+        <li>{tr('RR habitual')}: <b>1:{(c.medianRR ?? 0).toFixed(2).replace('.', ',')}</b></li>
+        {c.medianRiskAtr !== null && <li>{tr('Stop habitual')}: <b>{c.medianRiskAtr.toFixed(1)} ATR</b></li>}
+        {c.avgRFollowed !== null && <li>{tr('R médio nos que seguem o padrão')}: <b className={c.avgRFollowed >= 0 ? 'text-up' : 'text-down'}>{signed(c.avgRFollowed)}R</b></li>}
+        {c.avgRDeviated !== null && <li>{tr('R médio nos que fogem')}: <b className={c.avgRDeviated >= 0 ? 'text-up' : 'text-down'}>{signed(c.avgRDeviated)}R</b></li>}
+      </ul>
+      {c.deviations.length > 0 && (
+        <>
+          <div className="mt-1.5 mb-0.5 text-[11px] text-muted">{tr('Trades que fogem ao padrão')}</div>
+          <ul className="max-h-28 space-y-0.5 overflow-y-auto text-[11px]" data-testid="bt-deviations">
+            {c.deviations.slice(0, 12).map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-2 rounded px-1 py-0.5 hover:bg-hover">
+                <span className="text-muted tnum">{fmtDateTime(d.fillTime, tz)}</span>
+                <span className="truncate">{d.reasons.map(reason).join(' · ')}</span>
+                <span className={cn('font-semibold tnum', d.r > 0 ? 'text-up' : 'text-down')}>{signed(d.r)}R</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="mt-1.5 text-[10px] leading-snug text-faint">{tr('Só mede o que as caixas mostram: o RR e o tamanho do stop em ATR (um trade foge se o RR difere mais de 20% ou o stop é menos de metade ou mais do dobro do habitual). Não sabe onde entraste em relação à estrutura (por exemplo, a regra dos 50%).')}</p>
+    </div>
+  );
+}
+
 function Kpi({ label, value, tone }: { label: string; value: string; tone?: 'up' | 'down' }) {
   return (
     <div className="rounded-md bg-hover/60 px-2 py-1.5">
@@ -94,7 +181,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const tz = useSettings((s) => s.timezone);
   const drawings = useDrawings((s) => s.bySymbol[symbolId] ?? EMPTY);
   const [open, setOpen] = useState(false);
-  const [whatIf, setWhatIf] = useState(false);
+  const [view, setView] = useState<'whatif' | 'sessions' | 'consistency' | null>(null);
   const [key, setKey] = useState('');
   useEffect(() => {
     const id = setInterval(() => {
@@ -106,7 +193,9 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
     return () => clearInterval(id);
   }, [ctrl]);
   const stats: BtStats = useMemo(() => computeBacktest(drawings, ctrl.bars), [drawings, ctrl, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => (open && whatIf ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR) : null), [open, whatIf, drawings, ctrl, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => (open && view === 'whatif' ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR) : null), [open, view, drawings, ctrl, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sessions = useMemo(() => (open && view === 'sessions' ? sessionJournal(stats.trades) : null), [open, view, stats]);
+  const consistency = useMemo(() => (open && view === 'consistency' ? ruleConsistency(stats.trades) : null), [open, view, stats]);
   if (!enabled || stats.boxes === 0) return null;
   const closed = stats.trades.length;
   const tone = stats.totalR > 0 ? 'text-up' : stats.totalR < 0 ? 'text-down' : 'text-muted';
@@ -170,12 +259,31 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
             </>
           )}
           {closed + stats.open > 0 && (
-            <button type="button" aria-expanded={whatIf} onClick={() => setWhatIf((w) => !w)} className="mt-2 w-full rounded-md border border-line px-2 py-1 text-left text-[12px] font-medium hover:bg-hover" data-testid="bt-whatif-toggle">
-              {whatIf ? '▲ ' : '▼ '}
-              {tr('E se o alvo fosse…?')}
-            </button>
+            <div className="mt-2 grid grid-cols-1 gap-1">
+              {(
+                [
+                  ['whatif', tr('E se o alvo fosse…?')],
+                  ['sessions', tr('Diário por sessão')],
+                  ['consistency', tr('Estou a seguir as mesmas regras?')],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-expanded={view === id}
+                  onClick={() => setView((v) => (v === id ? null : id))}
+                  className="w-full rounded-md border border-line px-2 py-1 text-left text-[12px] font-medium hover:bg-hover"
+                  data-testid={id === 'whatif' ? 'bt-whatif-toggle' : `bt-${id}-toggle`}
+                >
+                  {view === id ? '▲ ' : '▼ '}
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
           {rows && <WhatIf rows={rows} />}
+          {sessions && <Sessions j={sessions} />}
+          {consistency && <ConsistencyView c={consistency} tz={tz} />}
           <p className="mt-2 text-[10px] leading-snug text-faint">{tr('Conta só as caixas em que o preço tocou na entrada e depois chegou ao alvo (+RR) ou ao stop (−1R); se a mesma vela toca nos dois, conta o stop. Vale para este símbolo e para as velas até à margem direita de cada caixa.')}</p>
         </div>
       )}

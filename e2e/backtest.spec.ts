@@ -56,3 +56,38 @@ test('backtest: "E se o alvo fosse…?" compara de 1:1 a 1:20 com as mesmas entr
   await toggle.click();
   await expect(page.getByTestId('bt-whatif')).toHaveCount(0);
 });
+
+test('backtest: diário por sessão e "estou a seguir as mesmas regras?" abrem no cartão; o replay mostra a sessão', async ({ page }) => {
+  await enterAsGuest(page);
+  await chooseSymbol(page, 'SIM-FX', 'DEMO:SIMFX');
+  await waitBars(page, 300);
+  await page.click('[data-testid=fav-tool-long]');
+  const canvas = (await page.locator('canvas').first().boundingBox())!;
+  const pt = await page.evaluate(() => {
+    const c = [...(window as unknown as { __rxCharts: Map<string, { bars: { time: number; close: number }[]; timeToX(t: number): number; priceToY(p: number): number }> }).__rxCharts.values()][0];
+    const b = c.bars[c.bars.length - 60];
+    return { x: c.timeToX(b.time), y: c.priceToY(b.close) };
+  });
+  await page.mouse.click(canvas.x + pt.x, canvas.y + pt.y);
+  await page.waitForTimeout(500);
+  await page.getByTestId('backtest-chip').click();
+
+  await page.getByTestId('bt-sessions-toggle').click();
+  await expect(page.getByTestId('bt-sessions')).toBeVisible();
+  for (const id of ['asia', 'london', 'overlap', 'ny', 'off']) await expect(page.getByTestId(`bt-session-${id}`)).toBeVisible();
+  await expect(page.getByTestId('bt-sessions')).toContainText('Londres + Nova Iorque');
+
+  // abrir outra vista fecha a anterior
+  await page.getByTestId('bt-consistency-toggle').click();
+  await expect(page.getByTestId('bt-sessions')).toHaveCount(0);
+  await expect(page.getByTestId('bt-consistency')).toBeVisible();
+  await expect(page.getByTestId('bt-consistency')).toContainText('Precisa de pelo menos 5 trades'); // só há uma caixa
+
+  // replay: a barra mostra a sessão da data atual
+  await page.getByRole('button', { name: 'Fechar', exact: true }).last().click();
+  await page.click('[data-testid=replay-button]');
+  await page.mouse.click(600, 450);
+  await expect(page.getByTestId('replay-bar')).toBeVisible();
+  await expect(page.getByTestId('replay-session')).toHaveText(/Ásia|Londres|Nova Iorque|Fora de horas/);
+});
+

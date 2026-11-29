@@ -22,6 +22,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { toast } from '@/components/ui/Toast';
 import { cn } from '@/components/ui/cn';
 import { tr } from '@/i18n';
+import { sessionHours, sessionLabel, sessionOf } from '@/core/sessions';
 
 function Btn({ label, onClick, children, disabled, className, testid }: { label: string; onClick: () => void; children: React.ReactNode; disabled?: boolean; className?: string; testid?: string }) {
   return (
@@ -198,9 +199,19 @@ export function ReplayBar() {
           </MenuList>
         </Popover>
         <span className="mx-0.5 h-5 w-px bg-line" />
-        <button type="button" onClick={() => useUi.getState().set({ gotoDate: true })} className="flex h-8 items-center rounded-md px-2 text-[12px] tnum hover:bg-hover" title={tr('Data atual do replay — clique para saltar')}>
+        <button
+          type="button"
+          onClick={() => useUi.getState().set({ gotoDate: true })}
+          className="flex h-8 items-center rounded-md px-2 text-[12px] tnum hover:bg-hover"
+          title={`${tr('Data atual do replay — clique para saltar')}${st.cursor !== null ? ` · ${sessionLabel(sessionOf(st.cursor))} (UTC ${sessionHours(sessionOf(st.cursor))})` : ''}`}
+        >
           {fmtDateTime(st.cursor, tz)}
         </button>
+        {st.cursor !== null && (
+          <span className="hidden px-0.5 text-[11px] text-muted 2xl:inline" title={tr('Sessão (hora UTC, aproximada)')} data-testid="replay-session">
+            {sessionLabel(sessionOf(st.cursor))}
+          </span>
+        )}
         {st.ended && <span className="px-1 text-[11px] text-warn">{tr('Chegou ao tempo real')}</span>}
         {st.error && (
           <span className="max-w-[160px] truncate px-1 text-[11px] text-down" title={st.error}>
