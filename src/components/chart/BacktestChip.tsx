@@ -1,10 +1,14 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, X } from 'lucide-react';
 import type { ChartController } from '@/chart/controller';
+import type { BtTrade } from '@/core/backtest';
 import { computeBacktest, MIN_PER_SESSION, ruleConsistency, sessionJournal, whatIfRR, type BtStats, type Consistency, type SessionJournal, type WhatIfRow } from '@/core/backtest';
 import { sessionHours, sessionLabel } from '@/core/sessions';
 import { COST_UNIT_LABEL, costInPrice, resolveCost, type Cost } from '@/core/costs';
+import { pauseCheck, ruleJournal, tagJournal, type RuleJournal, type TagRow } from '@/core/btControl';
+import { groupByDay, MIN_PROP_DAYS, MIN_PROP_TRADES, PROP_PRESETS, propOdds, runProp, type PropOdds, type PropRun } from '@/core/propSim';
+import { toast } from '@/components/ui/Toast';
 import { compareHalves, MIN_HALF, MIN_VERDICT, sampleConfidence, tradesToCsv, type Confidence, type Halves } from '@/core/btInsights';
 import { useDrawings } from '@/store/drawings';
 import { useSettings } from '@/store/settings';
@@ -281,6 +285,159 @@ function CostRow({ sym, cost, custom }: { sym: NonNullable<ChartController['symb
   );
 }
 
+/** Resultado por item da checklist e por etiqueta: cumprir as regras compensa? em que contexto ganhas ou perdes? */
+function RulesView({ j, tags, labelOf }: { j: RuleJournal; tags: TagRow[]; labelOf: (id: string) => string }) {
+  const r = (v: number | null) => (v === null ? '—' : `${signed(v)}R`);
+  const tone = (v: number | null) => (v === null ? undefined : v > 0 ? 'text-up' : 'text-down');
+  if (j.filled === 0 && tags.length === 0) {
+    return (
+      <div className="mt-2 rounded-md border border-line p-2 text-[11px] text-muted" data-testid="bt-rules">
+        {tr('Ainda sem regras marcadas. Seleciona uma caixa e usa o botão ✓ da barra para marcar a checklist e o contexto de cada entrada; aqui vês se cumprir as regras compensa.')}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-rules">
+      <div className="mb-1 text-[11px] font-semibold">{tr('Regras e etiquetas')}</div>
+      {j.filled > 0 && (
+        <>
+          <p className="text-[11px]" data-testid="bt-rules-summary">
+            {tr('{0} de {1} trades cumpriram a checklist completa ({2} preenchidas).', j.complete, j.total, j.filled)}
+          </p>
+          <p className="text-[11px] tnum">
+            {tr('R médio líquido')}: {tr('completa')} <b className={tone(j.completeAvg)}>{r(j.completeAvg)}</b> · {tr('incompleta')} <b className={tone(j.incompleteAvg)}>{r(j.incompleteAvg)}</b>
+          </p>
+          <table className="mt-1 w-full text-[11px] tnum">
+            <thead className="text-muted">
+              <tr className="text-right">
+                <th className="text-left font-normal">{tr('Item')}</th>
+                <th className="pl-2 font-normal">{tr('Com ✓')}</th>
+                <th className="pl-2 font-normal">{tr('Sem ✓')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {j.items.map((i) => (
+                <tr key={i.id} className="text-right" data-testid={`bt-item-${i.id}`}>
+                  <td className="py-0.5 text-left leading-tight">{labelOf(i.id)}</td>
+                  <td className={cn('pl-2', tone(i.withAvg))}>{i.withN ? `${r(i.withAvg)} (${i.withN})` : '—'}</td>
+                  <td className={cn('pl-2', tone(i.withoutAvg))}>{i.withoutN ? `${r(i.withoutAvg)} (${i.withoutN})` : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {tags.length > 0 && (
+        <table className="mt-2 w-full text-[11px] tnum" data-testid="bt-tags">
+          <thead className="text-muted">
+            <tr className="text-right">
+              <th className="text-left font-normal">{tr('Contexto')}</th>
+              <th className="pl-2 font-normal" title="Trades">{tr('Nº')}</th>
+              <th className="pl-2 font-normal">{tr('Acerto')}</th>
+              <th className="pl-2 font-normal">{tr('R méd.')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tags.map((g) => (
+              <tr key={g.tag} className="text-right" data-testid={`bt-tag-${g.tag}`}>
+                <td className="text-left">{tr(g.tag)}</td>
+                <td className="pl-2">{g.n}</td>
+                <td className="pl-2">{g.hitRate === null ? '—' : `${Math.round(g.hitRate * 100)}%`}</td>
+                <td className={cn('pl-2', tone(g.avgR))}>{r(g.avgR)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="mt-1.5 text-[10px] leading-snug text-faint">{tr('R médio depois de custos. Com poucos trades por linha, a diferença pode ser só sorte.')}</p>
+    </div>
+  );
+}
+
+/** Simulador de avaliação de prop firm com os teus trades. */
+function PropView({ trades }: { trades: BtTrade[] }) {
+  const rules = useSettings((s) => s.propRules);
+  const set = useSettings((s) => s.set);
+  const days = useMemo(() => groupByDay(trades), [trades]);
+  const run: PropRun | null = useMemo(() => (trades.length ? runProp(days, rules) : null), [days, rules, trades.length]);
+  const odds: PropOdds | null = useMemo(() => propOdds(trades, rules), [trades, rules]);
+  const pct = (v: number, d = 1) => `${v > 0 ? '+' : ''}${v.toFixed(d)}%`;
+  const upd = (p: Partial<typeof rules>) => set({ propRules: { ...rules, ...p } });
+  const field = (label: string, key: 'riskPct' | 'targetPct' | 'dailyPct' | 'maxPct', step: number) => (
+    <label className="flex items-center justify-between gap-2 text-[11px]">
+      <span>{label}</span>
+      <input
+        type="number"
+        min={0}
+        step={step}
+        value={rules[key]}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v) && v >= 0) upd({ [key]: v, preset: key === 'riskPct' ? rules.preset : 'custom' });
+        }}
+        className="h-6 w-16 rounded border border-line bg-transparent px-1 text-right tnum"
+        data-testid={`bt-prop-${key}`}
+      />
+    </label>
+  );
+  const why = run?.reason === 'daily' ? tr('perda diária') : tr('perda máxima');
+  return (
+    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-prop">
+      <div className="mb-1 text-[11px] font-semibold">{tr('Simulador de avaliação de prop firm')}</div>
+      <select
+        value={rules.preset}
+        onChange={(e) => {
+          const p = PROP_PRESETS.find((x) => x.id === e.target.value);
+          if (p) upd({ preset: p.id, targetPct: p.targetPct, dailyPct: p.dailyPct, maxPct: p.maxPct });
+          else upd({ preset: 'custom' });
+        }}
+        className="mb-1.5 h-6 w-full rounded border border-line bg-transparent px-1 text-[11px]"
+        aria-label={tr('Regras')}
+        data-testid="bt-prop-preset"
+      >
+        {PROP_PRESETS.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.label}
+          </option>
+        ))}
+        <option value="custom">{tr('Personalizado')}</option>
+      </select>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+        {field(tr('Risco por trade %'), 'riskPct', 0.25)}
+        {field(tr('Meta %'), 'targetPct', 1)}
+        {field(tr('Perda diária %'), 'dailyPct', 0.5)}
+        {field(tr('Perda máx. %'), 'maxPct', 0.5)}
+      </div>
+      {run && (
+        <div className="mt-2 rounded bg-hover/60 p-1.5 text-[11px]" data-testid="bt-prop-run">
+          {run.status === 'passed' && <b className="text-up">{tr('Passavas a meta ao fim de {0} trades e {1} dias.', run.trades, run.days)}</b>}
+          {run.status === 'failed' && <b className="text-down">{tr('Falhavas por {0} ao trade {1} (dia {2}).', why, run.trades, run.days)}</b>}
+          {run.status === 'running' && <b className="text-warn">{tr('Ainda sem meta nem violação: {0} nos {1} trades.', pct(run.finalPct), run.trades)}</b>}
+          <div className="mt-0.5 text-muted tnum">
+            {tr('Resultado {0} · pior dia {1} · maior queda {2}', pct(run.finalPct), pct(run.worstDayPct), `-${run.maxDdPct.toFixed(1)}%`)}
+          </div>
+        </div>
+      )}
+      <div className="mt-1.5 text-[11px]" data-testid="bt-prop-odds">
+        {odds ? (
+          <>
+            <b>{tr('Simulação ({0} sequências dos teus dias):', odds.sims)}</b>{' '}
+            <span className="tnum">
+              {tr('passa {0}% · falha por perda diária {1}% · por perda máxima {2}% · não chega à meta {3}%', Math.round(odds.pass * 100), Math.round(odds.failDaily * 100), Math.round(odds.failMax * 100), Math.round(odds.timeout * 100))}
+              {odds.medianDays !== null && ` · ${tr('mediana de {0} dias para passar', odds.medianDays)}`}
+            </span>
+          </>
+        ) : (
+          <span className="text-muted">{tr('A simulação precisa de pelo menos {0} trades em {1} dias diferentes.', MIN_PROP_TRADES, MIN_PROP_DAYS)}</span>
+        )}
+      </div>
+      <p className="mt-1.5 text-[10px] leading-snug text-faint">
+        {tr('Cada trade vale o risco % × o seu R líquido de custos. Perda diária sobre o saldo do início do dia (UTC) e perda máxima estática, em % da conta inicial; só vê trades fechados. As regras “ref.” são de fontes de terceiros sobre o Alpha Capital e podem estar desatualizadas (as fases e a base da perda diária variam por plano): confirma no site oficial. A simulação mistura os teus dias e não prevê o futuro.')}
+      </p>
+    </div>
+  );
+}
+
 function Kpi({ label, value, tone }: { label: string; value: string; tone?: 'up' | 'down' }) {
   return (
     <div className="rounded-md bg-hover/60 px-2 py-1.5">
@@ -299,8 +456,11 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const tz = useSettings((s) => s.timezone);
   const drawings = useDrawings((s) => s.bySymbol[symbolId] ?? EMPTY);
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<'whatif' | 'sessions' | 'consistency' | 'halves' | null>(null);
+  const [view, setView] = useState<'whatif' | 'sessions' | 'consistency' | 'halves' | 'rules' | 'prop' | null>(null);
   const costMode = useSettings((s) => s.costMode);
+  const checklist = useSettings((s) => s.checklist);
+  const pauseLosses = useSettings((s) => s.pauseLosses);
+  const pauseDayLossR = useSettings((s) => s.pauseDayLossR);
   const costOverride = useSettings((s) => s.costOverride);
   const [key, setKey] = useState('');
   useEffect(() => {
@@ -318,6 +478,29 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const stats: BtStats = useMemo(() => computeBacktest(drawings, ctrl.bars, { cost: costFn }), [drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (open && view === 'whatif' ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR, { cost: costFn }) : null), [open, view, drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
   const confidence = useMemo(() => (open ? sampleConfidence(stats.trades) : null), [open, stats]);
+  const ruleJ = useMemo(() => (open && view === 'rules' ? ruleJournal(stats.trades, checklist) : null), [open, view, stats, checklist]);
+  const tagsJ = useMemo(() => (open && view === 'rules' ? tagJournal(stats.trades) : null), [open, view, stats]);
+  const lastBarTime = ctrl.bars.length ? ctrl.bars[ctrl.bars.length - 1].time : 0;
+  const pause = useMemo(() => pauseCheck(stats.trades, lastBarTime, { losses: pauseLosses, dayLossR: pauseDayLossR }), [stats, lastBarTime, pauseLosses, pauseDayLossR]);
+  // avisa uma vez por situação (trade novo que mantém ou agrava a situação)
+  const warned = useRef('');
+  const warnedAt = useRef(0);
+  useEffect(() => {
+    if (!pause.active) {
+      warned.current = '';
+      return;
+    }
+    if (warned.current === pause.key) return;
+    warned.current = pause.key;
+    // várias caixas a fechar de seguida (ex.: desenhar muitas de uma vez) não enchem o ecrã de avisos iguais
+    if (Date.now() - warnedAt.current < 15_000) return;
+    warnedAt.current = Date.now();
+    toast(tr('Pára e revê: {0}', pause.byStreak ? tr('{0} perdas seguidas', pause.streak) : tr('o dia vai em {0}R', pause.dayR.toFixed(1))), {
+      kind: 'warning',
+      body: pause.byStreak && pause.byDay ? tr('E o dia vai em {0}R.', pause.dayR.toFixed(1)) : tr('Antes do próximo trade: seguiste as regras? Era a tua regra de entrada?'),
+      duration: 7000,
+    });
+  }, [pause]);
   const halves = useMemo(() => (open && view === 'halves' ? compareHalves(stats.trades) : null), [open, view, stats]);
   const sessions = useMemo(() => (open && view === 'sessions' ? sessionJournal(stats.trades) : null), [open, view, stats]);
   const consistency = useMemo(() => (open && view === 'consistency' ? ruleConsistency(stats.trades) : null), [open, view, stats]);
@@ -339,6 +522,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
             <span className="tnum">{Math.round((stats.hitRate ?? 0) * 100)}%</span>
             <span className={cn('tnum', tone)}>{signed(stats.totalR, 1)}R</span>
             <span className="text-muted tnum">{closed}</span>
+            {pause.active && <span title={tr('Pára e revê')} data-testid="bt-pause-chip">⏸</span>}
           </>
         ) : (
           <span className="text-muted">{stats.boxes} {stats.boxes === 1 ? tr('caixa') : tr('caixas')}</span>
@@ -368,6 +552,12 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
               <Kpi label={tr('Líquido (com custos)')} value={`${signed(stats.netR)}R`} tone={stats.netR > 0 ? 'up' : stats.netR < 0 ? 'down' : undefined} />
               <Kpi label={tr('Líquido por trade')} value={stats.netAvgR === null ? '—' : `${signed(stats.netAvgR)}R`} tone={stats.netAvgR === null ? undefined : stats.netAvgR > 0 ? 'up' : 'down'} />
               <Kpi label={tr('Custo por trade')} value={`${stats.avgCostR.toFixed(2)}R`} />
+            </div>
+          )}
+          {pause.active && (
+            <div className="mt-2 rounded-md border border-warn/60 bg-warn/10 px-2 py-1.5 text-[11px] text-warn" data-testid="bt-pause">
+              ⏸ {pause.byStreak ? tr('{0} perdas seguidas', pause.streak) : tr('o dia vai em {0}R', pause.dayR.toFixed(1))}
+              {pause.byStreak && pause.byDay ? ` · ${tr('o dia vai em {0}R', pause.dayR.toFixed(1))}` : ''}. {tr('Pára e revê antes do próximo trade.')}
             </div>
           )}
           {confidence && <ConfidenceView c={confidence} />}
@@ -400,6 +590,8 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
                   ['sessions', tr('Diário por sessão')],
                   ['consistency', tr('Estou a seguir as mesmas regras?')],
                   ['halves', tr('Primeira metade contra a segunda')],
+                  ['rules', tr('Regras e etiquetas')],
+                  ['prop', tr('Simulador de prop firm')],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -418,6 +610,8 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
           )}
           {rows && <WhatIf rows={rows} net={stats.avgCostR > 0} />}
           {halves && <HalvesView h={halves} />}
+          {ruleJ && tagsJ && <RulesView j={ruleJ} tags={tagsJ} labelOf={(id) => tr(checklist.find((c) => c.id === id)?.label ?? id)} />}
+          {open && view === 'prop' && <PropView trades={stats.trades} />}
           {sessions && <Sessions j={sessions} />}
           {consistency && <ConsistencyView c={consistency} tz={tz} />}
           {closed > 0 && (

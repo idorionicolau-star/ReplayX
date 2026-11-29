@@ -234,6 +234,20 @@ export function SettingsDialog() {
           <Row label={tr('Pausar quando uma ordem executa')}>
             <Switch checked={pauseOnFill} onChange={(v) => useReplay.setState({ pauseOnFill: v })} />
           </Row>
+          <div className="pt-3 pb-1 text-[11px] font-semibold text-muted uppercase">{tr('Disciplina')}</div>
+          <Row label={tr('Modo lento: sem reprodução automática e com tempo mínimo entre passos')}>
+            <Switch checked={s.slowMode} onChange={(v) => s.set({ slowMode: v })} />
+          </Row>
+          <Row label={tr('Tempo mínimo entre velas (segundos)')}>
+            <NumberInput className="w-24" value={s.slowSeconds} min={0} max={60} step={1} disabled={!s.slowMode} onChange={(v) => v !== undefined && s.set({ slowSeconds: Math.max(0, Math.min(60, Math.round(v))) })} />
+          </Row>
+          <Row label={tr('Avisar para parar depois de tantas perdas seguidas (0 = não avisa)')}>
+            <NumberInput className="w-24" value={s.pauseLosses} min={0} max={50} step={1} onChange={(v) => v !== undefined && s.set({ pauseLosses: Math.max(0, Math.round(v)) })} />
+          </Row>
+          <Row label={tr('Avisar quando o dia chega a −X R (0 = não avisa)')}>
+            <NumberInput className="w-24" value={s.pauseDayLossR} min={0} max={50} step={0.5} onChange={(v) => v !== undefined && s.set({ pauseDayLossR: Math.max(0, v) })} />
+          </Row>
+          <p className="pt-2 text-xs leading-relaxed text-muted">{tr('Os avisos usam as caixas de posição (o dia conta em UTC e com custos) e aparecem uma vez por situação.')}</p>
           <p className="pt-3 text-xs leading-relaxed text-muted">
             {tr('Com dados finos, o SL/TP é verificado com velas mais pequenas dentro de cada passo (ex.: 1m dentro de 1h), como um “bar magnifier”. Desligue para um replay mais rápido em ligações lentas.')}
           </p>

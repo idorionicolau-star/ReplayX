@@ -16,6 +16,8 @@ import { uid } from '@/lib/uid';
 import { isPro, openUpgrade, replayTfAllowed } from '@/lib/billing';
 import { FREE_LIMITS, freeReplayTfOk } from '@/core/plans';
 import { tr } from '@/i18n';
+import { slowWaitMs } from './slow';
+import { toast } from '@/components/ui/Toast';
 
 /**
  * Motor do Bar Replay.
@@ -271,7 +273,18 @@ class ReplayEngine {
     return null;
   }
 
+  /** Instante (ms) do último passo para a frente: o modo disciplina exige um tempo mínimo entre passos. */
+  private lastStepAt = 0;
+
   async stepForward(): Promise<boolean> {
+    const set = useSettings.getState();
+    if (set.slowMode) {
+      const wait = slowWaitMs(this.lastStepAt, Date.now(), set.slowSeconds);
+      if (wait > 0) {
+        toast(tr('Modo disciplina: espera {0} s e analisa a vela antes de avançar.', Math.ceil(wait / 1000)), { duration: 1500 });
+        return false;
+      }
+    }
     if (this.stepping) {
       await this.stepping;
     }
@@ -293,6 +306,7 @@ class ReplayEngine {
         const fills = await this.processTrading(c0, c1);
         if (this.state.cursor !== c0 || !this.state.active) return; // cancelado entretanto
         useReplay.setState({ cursor: c1, ended: false, error: null });
+        this.lastStepAt = Date.now();
         for (const c of this.charts.values()) c.applyReplay(c1);
         await this.refreshPrices(c1);
         if (fills.length) {
@@ -442,6 +456,10 @@ class ReplayEngine {
     const st = this.state;
     if (!st.active || st.cursor === null || st.selecting) return;
     if (st.playing) return;
+    if (useSettings.getState().slowMode) {
+      toast(tr('Modo disciplina: a reprodução automática está desligada. Avança vela a vela (Shift + →).'), { duration: 2500 });
+      return;
+    }
     useReplay.setState({ playing: true, ended: false });
     const loop = async () => {
       if (!this.state.playing) return;

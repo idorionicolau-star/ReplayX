@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpDown, Bell, Copy, Ellipsis, Eye, Lock, LockOpen, Settings2, Trash2, Send, Minus, Type } from 'lucide-react';
 import { TemplateMenu } from './TemplateMenu';
+import { BoxRules } from './BoxRules';
 import { AngleMenu } from './AngleMenu';
 import type { ChartController } from '@/chart/controller';
 import { CHANNEL_DRAWINGS, LINE_DRAWINGS } from '@/core/alerts';
@@ -108,6 +109,7 @@ export function DrawingToolbarFloat({ symbolId, ctrl }: { symbolId: string; ctrl
         </>
       )}
       {isPosition && d.data && <PositionControls symbolId={symbolId} d={d} />}
+      {isPosition && d.data && <BoxRules symbolId={symbolId} d={d} />}
       {!d.pane && (LINE_DRAWINGS.has(d.type) || CHANNEL_DRAWINGS.has(d.type)) && (
         <IconButton size="sm" label={tr('Adicionar alerta neste desenho')} onClick={() => useUi.getState().set({ alertDraft: { symbolId, drawingId: d.id } })}>
           <Bell size={15} />

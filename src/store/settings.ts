@@ -6,6 +6,8 @@ import { DEFAULT_APPEARANCE, type Appearance } from '@/chart/appearance';
 import { findPreset, presetPatch, type ChartPreset } from '@/chart/presets';
 import type { PivotSensitivity } from '@/core/priceSnap';
 import type { DataSaverSetting } from '@/lib/dataSaver';
+import { DEFAULT_CHECKLIST, DEFAULT_TAGS, type ChecklistItem } from '@/core/btControl';
+import { DEFAULT_PROP } from '@/core/propSim';
 
 export type Theme = 'dark' | 'light';
 export type { Magnet } from '@/core/magnet';
@@ -44,6 +46,16 @@ export interface SettingsState {
   costMode: 'none' | 'ref';
   /** O teu custo por trade (spread + comissão ida e volta) por símbolo, na unidade do ativo (pips, pontos ou %). */
   costOverride: Record<string, number>;
+  /** Controlo do backtest: checklist de entrada e etiquetas de contexto que marcas em cada caixa; regras da avaliação de prop firm. */
+  checklist: ChecklistItem[];
+  tagOptions: string[];
+  propRules: typeof DEFAULT_PROP;
+  /** Alerta de pausa: perdas seguidas e perda do dia (em R) a partir dos quais avisa (0 = desligado). */
+  pauseLosses: number;
+  pauseDayLossR: number;
+  /** Modo disciplina do replay: sem reprodução automática e com um tempo mínimo (segundos) entre passos. */
+  slowMode: boolean;
+  slowSeconds: number;
   timezone: string;
   upColor: string;
   downColor: string;
@@ -129,6 +141,13 @@ export const useSettings = create<SettingsState>()(
       userPresets: [],
       costMode: 'ref',
       costOverride: {},
+      checklist: DEFAULT_CHECKLIST,
+      tagOptions: DEFAULT_TAGS,
+      propRules: DEFAULT_PROP,
+      pauseLosses: 3,
+      pauseDayLossR: 3,
+      slowMode: false,
+      slowSeconds: 3,
       timezone: 'local',
       upColor: '#089981',
       downColor: '#f23645',

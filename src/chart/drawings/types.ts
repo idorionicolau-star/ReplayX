@@ -72,6 +72,10 @@ export interface PositionData {
   sizing?: 'risk' | 'qty';
   /** Lote manual (quando `sizing` é 'qty'). */
   qty?: number;
+  /** Controlo do backtest: itens da checklist cumpridos (ids), etiquetas de contexto e uma nota curta. */
+  checks?: string[];
+  tags?: string[];
+  note?: string;
 }
 
 /** Lote, risco e tipo de ordem de uma ferramenta de posição (calculados com o ativo e a conta atuais). */
