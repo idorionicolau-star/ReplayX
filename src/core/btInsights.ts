@@ -95,7 +95,7 @@ const iso = (t: number) => new Date(t * 1000).toISOString().replace('T', ' ').sl
 
 /** Os trades em CSV (UTC), para guardares o registo e analisares fora da app. Números com ponto decimal. */
 export function tradesToCsv(trades: readonly BtTrade[], symbol: string): string {
-  const head = ['entrada_utc', 'fecho_utc', 'simbolo', 'direcao', 'entrada', 'stop', 'rr', 'resultado_R', 'custo_R', 'liquido_R', 'sessao', 'stop_atr'];
+  const head = ['entrada_utc', 'fecho_utc', 'simbolo', 'direcao', 'entrada', 'stop', 'rr', 'resultado_R', 'custo_R', 'liquido_R', 'sessao', 'stop_atr', 'etiquetas', 'checklist', 'nota'];
   const rows = [...trades]
     .sort((a, b) => a.fillTime - b.fillTime)
     .map((t) => [
@@ -111,6 +111,9 @@ export function tradesToCsv(trades: readonly BtTrade[], symbol: string): string 
       (t.r - t.costR).toFixed(2),
       sessionLabel(sessionOf(t.fillTime)),
       t.riskAtr.toFixed(2),
+      t.tags.join(' | '),
+      t.checks.join(' | '),
+      t.note,
     ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 }

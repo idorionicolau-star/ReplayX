@@ -22,6 +22,10 @@ export interface BtTrade {
   /** Preço de entrada e de stop (para exportar e para ver o tamanho do risco). */
   entry: number;
   stop: number;
+  /** O que marcaste na caixa: itens da checklist cumpridos, etiquetas e nota. */
+  checks: string[];
+  tags: string[];
+  note: string;
 }
 
 export interface BtStats {
@@ -85,7 +89,7 @@ export function computeBacktest(drawings: readonly Drawing[], bars: readonly Bar
       const fi = Math.min(bars.length - 1, lowerBound(bars, res.fillTime));
       const a = atr[fi] || 0;
       const costR = opts.cost ? Math.max(0, opts.cost(entry)) / risk : 0;
-      trades.push({ id: d.id, long, fillTime: res.fillTime, endTime: res.endTime, win: w, r: w ? Math.abs(target - entry) / risk : -1, rr: Math.abs(target - entry) / risk, riskAtr: a > 0 ? risk / a : 0, costR, entry, stop });
+      trades.push({ id: d.id, long, fillTime: res.fillTime, endTime: res.endTime, win: w, r: w ? Math.abs(target - entry) / risk : -1, rr: Math.abs(target - entry) / risk, riskAtr: a > 0 ? risk / a : 0, costR, entry, stop, checks: d.data.checks ?? [], tags: d.data.tags ?? [], note: d.data.note ?? '' });
     }
   }
   trades.sort((a, b) => a.endTime - b.endTime);

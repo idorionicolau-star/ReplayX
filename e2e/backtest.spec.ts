@@ -141,7 +141,7 @@ test('backtest: custos, líquido, semáforo da amostra, metades e exportar CSV',
   expect(download.suggestedFilename()).toMatch(/^replayx-trades-SIMFX-\d{4}-\d{2}-\d{2}\.csv$/);
   const path = await download.path();
   const text = (await import('node:fs')).readFileSync(path, 'utf8');
-  expect(text.split('\n')[0]).toBe('entrada_utc,fecho_utc,simbolo,direcao,entrada,stop,rr,resultado_R,custo_R,liquido_R,sessao,stop_atr');
+  expect(text.split('\n')[0]).toBe('entrada_utc,fecho_utc,simbolo,direcao,entrada,stop,rr,resultado_R,custo_R,liquido_R,sessao,stop_atr,etiquetas,checklist,nota');
   expect(text.trim().split('\n').length).toBeGreaterThan(1);
 });
 

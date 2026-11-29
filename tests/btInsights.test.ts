@@ -14,6 +14,9 @@ const t = (i: number, win: boolean, rr = 1, costR = 0): BtTrade => ({
   costR,
   entry: 1.1,
   stop: 1.09,
+  checks: [],
+  tags: [],
+  note: '',
 });
 const many = (wins: number, losses: number, rr = 1, costR = 0): BtTrade[] => [...Array.from({ length: wins }, (_, i) => t(i, true, rr, costR)), ...Array.from({ length: losses }, (_, i) => t(wins + i, false, rr, costR))];
 
@@ -76,7 +79,7 @@ describe('exportar CSV', () => {
   it('cabeçalho, uma linha por trade em ordem de entrada, números com ponto e células com vírgula entre aspas', () => {
     const csv = tradesToCsv([t(1, false), t(0, true, 1.5, 0.1)], 'EUR,USD');
     const lines = csv.trim().split('\n');
-    expect(lines[0]).toBe('entrada_utc,fecho_utc,simbolo,direcao,entrada,stop,rr,resultado_R,custo_R,liquido_R,sessao,stop_atr');
+    expect(lines[0]).toBe('entrada_utc,fecho_utc,simbolo,direcao,entrada,stop,rr,resultado_R,custo_R,liquido_R,sessao,stop_atr,etiquetas,checklist,nota');
     expect(lines).toHaveLength(3);
     expect(lines[1]).toContain('"EUR,USD"');
     expect(lines[1]).toContain(',compra,1.1,1.09,1.50,1.50,0.100,1.40,');
