@@ -28,6 +28,8 @@ export interface Handle {
   id: number;
   x: number;
   y: number;
+  /** Campo (etiqueta) arrastável em vez de ponto: acerta-se no retângulo w × h centrado em (x, y) e não se desenha a pega. */
+  label?: { w: number; h: number };
 }
 
 export type ToolGroup = 'cursor' | 'lines' | 'fib' | 'shapes' | 'text' | 'measure';
@@ -45,6 +47,8 @@ export interface ToolDef {
   handles(d: Drawing, vp: Viewport): Handle[];
   /** Arrasto de uma pega; por omissão move o ponto `id`. */
   drag?(d: Drawing, id: number, p: PricePoint, vp: Viewport): Partial<Drawing>;
+  /** Arrasto de um campo (pega com `label`): `delta` é o movimento do rato em px desde o início do arrasto. */
+  dragLabel?(d: Drawing, id: number, delta: { dx: number; dy: number }): Partial<Drawing>;
   /** Inicialização depois de criado (ex.: stop/alvo da posição). */
   init?(d: Drawing, vp: Viewport): Drawing;
   /** Preços/tempos a destacar nos eixos quando selecionado. */
@@ -957,6 +961,11 @@ function arrowMark(id: 'arrowup' | 'arrowdown'): ToolDef {
 
 // ---------- posição (risco/retorno) ----------
 
+/** Últimos retângulos desenhados dos campos da posição (Alvo, Stop e RR), para os acertar com o rato. */
+const LABEL_RECTS = new Map<string, { target: LabelRect; stop: LabelRect; rr: LabelRect }>();
+type LabelRect = { x: number; y: number; w: number; h: number };
+const LABEL_KEYS = ['target', 'stop', 'rr'] as const;
+
 function positionTool(id: 'long' | 'short'): ToolDef {
   const long = id === 'long';
   const d0 = long ? 1 : -1;
@@ -1037,16 +1046,19 @@ function positionTool(id: 'long' | 'short'): ToolDef {
       const font = '11px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
       // as descrições (alvo, stop e resultado) só aparecem com a caixa selecionada ou com o rato por cima
       if (sel) {
-        labelBox(ctx, [tr('Alvo: {0} ({1}%) +{2}', vp.fmtPrice(data.target), pctChange(entry, data.target).toFixed(2), rewardAmt.toFixed(2))], left + w / 2, long ? Math.min(yt, ye) - 4 : Math.max(yt, ye) + 4, { bg: '#089981', fg, valign: long ? 'bottom' : 'top', font });
-        labelBox(ctx, [`Stop: ${vp.fmtPrice(data.stop)} (${pctChange(entry, data.stop).toFixed(2)}%) -${riskAmt.toFixed(2)}`], left + w / 2, long ? Math.max(ys, ye) + 4 : Math.min(ys, ye) - 4, { bg: '#f23645', fg, valign: long ? 'top' : 'bottom', font });
-        labelBox(
+        const off = data.labelOffsets ?? {};
+        const cx = left + w / 2;
+        const rt = labelBox(ctx, [tr('Alvo: {0} ({1}%) +{2}', vp.fmtPrice(data.target), pctChange(entry, data.target).toFixed(2), rewardAmt.toFixed(2))], cx + (off.target?.dx ?? 0), (long ? Math.min(yt, ye) - 4 : Math.max(yt, ye) + 4) + (off.target?.dy ?? 0), { bg: '#089981', fg, valign: long ? 'bottom' : 'top', font });
+        const rs = labelBox(ctx, [`Stop: ${vp.fmtPrice(data.stop)} (${pctChange(entry, data.stop).toFixed(2)}%) -${riskAmt.toFixed(2)}`], cx + (off.stop?.dx ?? 0), (long ? Math.max(ys, ye) + 4 : Math.min(ys, ye) - 4) + (off.stop?.dy ?? 0), { bg: '#f23645', fg, valign: long ? 'top' : 'bottom', font });
+        const rr2 = labelBox(
           ctx,
           [tr('{0}{1}R:R {2} · Lote {3}{4}', prefix, sz ? `${sz.label} · ` : '', rr.toFixed(2), qtyText, sz?.minExceeds ? ' ⚠' : '')],
-          left + w / 2,
-          ye,
+          cx + (off.rr?.dx ?? 0),
+          ye + (off.rr?.dy ?? 0),
           { bg: long ? 'rgba(8,153,129,0.95)' : 'rgba(242,54,69,0.95)', fg, font },
         );
-      }
+        LABEL_RECTS.set(d.id, { target: rt, stop: rs, rr: rr2 });
+      } else LABEL_RECTS.delete(d.id);
       ctx.restore();
     },
     hit(d, vp, p) {
@@ -1073,7 +1085,21 @@ function positionTool(id: 'long' | 'short'): ToolDef {
         { id: 1, x: x1, y: ye },
         { id: 2, x: x0, y: ys },
         { id: 3, x: x0, y: yt },
+        // campos (Alvo, Stop e RR): arrastam-se; só existem com a caixa selecionada, que é quando se desenham
+        ...(LABEL_RECTS.get(d.id)
+          ? LABEL_KEYS.map((k, i): Handle => {
+              const r = LABEL_RECTS.get(d.id)![k];
+              return { id: 4 + i, x: r.x + r.w / 2, y: r.y + r.h / 2, label: { w: r.w, h: r.h } };
+            })
+          : []),
       ];
+    },
+    dragLabel(d, hid, delta) {
+      const data = d.data!;
+      const key = LABEL_KEYS[hid - 4];
+      if (!key) return {};
+      const base = data.labelOffsets?.[key] ?? { dx: 0, dy: 0 };
+      return { data: { ...data, labelOffsets: { ...data.labelOffsets, [key]: { dx: base.dx + delta.dx, dy: base.dy + delta.dy } } } };
     },
     drag(d, id, p) {
       const data = d.data!;

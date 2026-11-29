@@ -140,6 +140,7 @@ function drawDrawings(ctx: CanvasRenderingContext2D, host: OverlayHost, view: Vi
     const hs = def?.handles(sel, view) ?? [];
     ctx.save();
     for (const h of hs) {
+      if (h.label) continue; // os campos arrastáveis não levam círculo
       ctx.beginPath();
       ctx.arc(h.x, h.y, host.coarse() ? 7.5 : 5, 0, Math.PI * 2);
       // fundo quase transparente: vê-se o ponto exato por baixo da pega

@@ -70,6 +70,9 @@ export interface SettingsState {
   favoritesBar: boolean;
   /** Posição da barra flutuante (px a partir do canto superior esquerdo da área dos gráficos). */
   favoritesBarPos: { x: number; y: number } | null;
+  /** Posição (px a partir do canto do gráfico) do selo do backtest e da barra flutuante do desenho; null = a de origem. */
+  backtestChipPos: { x: number; y: number } | null;
+  floatBarPos: { x: number; y: number } | null;
   /** Barra de favoritos na vertical. */
   favoritesBarVertical: boolean;
   /** Posição da barra do replay (null = por baixo, ao centro). */
@@ -159,6 +162,8 @@ export const useSettings = create<SettingsState>()(
       favoriteTools: ['trendline', 'hline', 'fib', 'rect', 'long', 'short'],
       favoritesBar: true,
       favoritesBarPos: null,
+      backtestChipPos: null,
+      floatBarPos: null,
       favoritesBarVertical: false,
       replayBarPos: null,
       favoriteIndicators: ['ema', 'rsi', 'macd', 'bb'],

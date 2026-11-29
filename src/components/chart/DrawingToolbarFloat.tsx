@@ -1,6 +1,7 @@
 'use client';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpDown, Bell, Copy, Ellipsis, Eye, Lock, LockOpen, Settings2, Trash2, Send, Minus, Type } from 'lucide-react';
+import { ArrowUpDown, Bell, Copy, Ellipsis, Eye, GripVertical, Lock, LockOpen, Settings2, Trash2, Send, Minus, Type } from 'lucide-react';
+import { useDragPos } from '@/components/ui/useDragPos';
 import { TemplateMenu } from './TemplateMenu';
 import { BoxRules } from './BoxRules';
 import { AngleMenu } from './AngleMenu';
@@ -36,6 +37,9 @@ export function DrawingToolbarFloat({ symbolId, ctrl }: { symbolId: string; ctrl
   const nearNew = useSettings((s) => s.floatNearMouse && !s.stayInDrawingMode);
   const nearClick = useSettings((s) => s.floatOnSelect);
   const boxRef = useRef<HTMLDivElement>(null);
+  const fixedPos = useSettings((s) => s.floatBarPos);
+  const setSettings = useSettings((s) => s.set);
+  const { drag, onGrip } = useDragPos(boxRef, (p) => setSettings({ floatBarPos: p }));
   const [pos, setPos] = useState<{ id: string; left: number; top: number } | null>(null);
   const anchor = d && ctrl.floatAnchor?.id === d.id ? ctrl.floatAnchor : null;
   const nearMouse = anchor?.kind === 'click' ? nearClick : nearNew;
@@ -77,8 +81,20 @@ export function DrawingToolbarFloat({ symbolId, ctrl }: { symbolId: string; ctrl
   const textTool = d.type === 'text' || d.type === 'note';
   const hasFill = d.style.fill !== undefined && d.type !== 'fib' && d.type !== 'fibext' && !isPosition;
 
+  // a posição que escolheste (arrastando a pega) ganha à de origem e à junto do rato, até a repores com duplo clique na pega
+  const placed = drag ?? fixedPos;
+  const near = !placed && pos && pos.id === d.id;
   return (
-    <div ref={boxRef} data-testid="drawing-float" data-near-mouse={pos && pos.id === d.id ? 'true' : undefined} className={cn('absolute z-20 flex max-w-[calc(100%-16px)] overflow-x-auto items-center gap-0.5 rounded-lg border border-line bg-elev p-1 shadow-pop', !(pos && pos.id === d.id) && 'top-12 left-1/2 -translate-x-1/2')} style={pos && pos.id === d.id ? { left: pos.left, top: pos.top } : undefined} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={boxRef} data-testid="drawing-float" data-near-mouse={near ? 'true' : undefined} className={cn('absolute z-20 flex max-w-[calc(100%-16px)] overflow-x-auto items-center gap-0.5 rounded-lg border border-line bg-elev p-1 shadow-pop', !placed && !near && 'top-12 left-1/2 -translate-x-1/2')} style={placed ? { left: placed.x, top: placed.y } : near && pos ? { left: pos.left, top: pos.top } : undefined} onPointerDown={(e) => e.stopPropagation()}>
+      <span
+        onPointerDown={onGrip}
+        onDoubleClick={() => setSettings({ floatBarPos: null })}
+        className="flex h-7 w-4 shrink-0 cursor-grab touch-none items-center justify-center text-faint active:cursor-grabbing"
+        title={tr('Arrastar a barra (duplo toque para a repor)')}
+        data-testid="float-grip"
+      >
+        <GripVertical size={14} />
+      </span>
       <TemplateMenu symbolId={symbolId} d={d} compact />
       {!isPosition && <ColorPicker value={d.style.color} isAuto={d.style.color === 'auto'} onReset={() => setStyle({ color: 'auto' })} onChange={(c) => setStyle({ color: c })} label={tr('Cor da linha')} />}
       {hasFill && <ColorPicker value={d.style.fill || 'rgba(41,98,255,0.15)'} onChange={(c) => setStyle({ fill: c })} withAlpha label={tr('Preenchimento')} />}

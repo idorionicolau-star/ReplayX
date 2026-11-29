@@ -65,7 +65,7 @@ type Mode =
   | { kind: 'idle' }
   | { kind: 'create'; def: ToolDef; drawing: Drawing; downAt: { x: number; y: number }; moved: boolean }
   | { kind: 'brush'; drawing: Drawing; last: { x: number; y: number } }
-  | { kind: 'drag'; id: string; handle: number | null; start: PricePoint; orig: Drawing; moved: boolean }
+  | { kind: 'drag'; id: string; handle: number | null; start: PricePoint; orig: Drawing; moved: boolean; /** Onde o rato estava (px) ao começar: os campos arrastam-se em pixels. */ px: { x: number; y: number } }
   | { kind: 'trade'; region: TradeRegion; startY: number; moved: boolean; price: number }
   | { kind: 'pick' };
 
@@ -382,7 +382,9 @@ export class Interaction {
     if (sel && !sel.hidden) {
       const def = toolDef(sel.type);
       const r = this.touch ? 22 : 8;
-      const h = def?.handles(sel, vp).find((hh) => Math.hypot(hh.x - x, hh.y - y) <= r);
+      const hs = def?.handles(sel, vp) ?? [];
+      // as pegas dos pontos ganham aos campos: um campo por cima de uma pega não a esconde
+      const h = hs.find((hh) => !hh.label && Math.hypot(hh.x - x, hh.y - y) <= r) ?? hs.find((hh) => hh.label && Math.abs(hh.x - x) <= hh.label.w / 2 + 2 && Math.abs(hh.y - y) <= hh.label.h / 2 + 2);
       if (h) return { d: sel, handle: h.id };
     }
     for (let i = this.c.drawings.length - 1; i >= 0; i--) {
@@ -617,7 +619,7 @@ export class Interaction {
         if (own.d.locked || this.cb.globalLocked()) return;
         const start = this.toPoint(p.x, p.y, false);
         if (!start) return;
-        this.mode = { kind: 'drag', id: own.d.id, handle: own.handle, start, orig: own.d, moved: false };
+        this.mode = { kind: 'drag', id: own.d.id, handle: own.handle, start, orig: own.d, moved: false, px: { x: p.x, y: p.y } };
         this.beginDrag();
         if (own.handle !== null) this.updateLoupe(e);
         return;
@@ -664,7 +666,7 @@ export class Interaction {
       if (hit.d.locked || this.cb.globalLocked()) return;
       const start = this.toPoint(p.x, p.y, false);
       if (!start) return;
-      this.mode = { kind: 'drag', id: hit.d.id, handle: hit.handle, start, orig: hit.d, moved: false };
+      this.mode = { kind: 'drag', id: hit.d.id, handle: hit.handle, start, orig: hit.d, moved: false, px: { x: p.x, y: p.y } };
       this.beginDrag();
       if (hit.handle !== null) this.updateLoupe(e);
       return;
@@ -919,6 +921,15 @@ export class Interaction {
       this.c.redraw();
     } else if (m.kind === 'drag') {
       const def0 = toolDef(m.orig.type);
+      // campo (Alvo, Stop ou RR): move-se em pixels, sem íman nem ângulos
+      if (m.handle !== null && m.handle >= 4 && def0?.dragLabel) {
+        if (!m.moved) {
+          m.moved = true;
+          this.cb.checkpoint();
+        }
+        this.cb.patchDrawing(m.id, def0.dragLabel(m.orig, m.handle, { dx: p.x - m.px.x, dy: p.y - m.px.y }));
+        return;
+      }
       // extremo de uma linha simples: o outro extremo é a âncora do ângulo
       const anchor = m.handle !== null && m.handle < 2 && !def0?.drag && m.orig.points.length >= 2 && LINE_TOOLS.has(m.orig.type) ? m.orig.points[1 - m.handle] : undefined;
       const pt = anchor ? this.linePoint(m.orig.type, anchor, p.x, p.y, p) : this.toPoint(p.x, p.y, m.handle !== null, m.orig.type);

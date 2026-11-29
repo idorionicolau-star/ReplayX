@@ -192,3 +192,56 @@ describe('consistência das regras', () => {
     expect(c.deviations).toHaveLength(0);
   });
 });
+
+describe('breakeven na tabela de alvos', () => {
+  // longa: entrada 100, stop 95 (risco 5); 1:2 → alvo 110; BE aos 0,5R = 102,5
+  const run = (afterArm: Bar[]) => [bar(1, 99, 101), bar(2, 100, 103), ...afterArm]; // a vela 2 chega ao gatilho (103 ≥ 102,5)
+  const one = (bars: Bar[], opts: Parameters<typeof whatIfRR>[3]) => whatIfRR([box('A', 'long', 1, 6, 100, 95, 105)], bars, [2], opts)[0];
+
+  it('um trade que volta à entrada depois do gatilho sai a zero em vez de perder −1R', () => {
+    const bars = run([bar(3, 99, 101)]); // arma na vela 2, volta a 99 → sai no BE
+    const sem = one(bars, {});
+    const com = one(bars, { be: { atR: 0.5, withCost: false } });
+    expect(sem.open).toBe(1); // sem BE ainda não chegou a stop nem alvo (99 > 95)
+    expect(com.scratches).toBe(1);
+    expect(com.wins).toBe(0);
+    expect(com.totalR).toBeCloseTo(0);
+    expect(com.trades).toBe(1);
+  });
+  it('perde um ganho: volta à entrada antes do alvo e sai a zero em vez de +2R', () => {
+    const bars = run([bar(3, 99, 101), bar(4, 100, 111)]);
+    const sem = one(bars, {});
+    const com = one(bars, { be: { atR: 0.5, withCost: false } });
+    expect(sem.wins).toBe(1);
+    expect(sem.totalR).toBeCloseTo(2);
+    expect(com.wins).toBe(0);
+    expect(com.scratches).toBe(1);
+    expect(com.totalR).toBeCloseTo(0);
+  });
+  it('se não volta à entrada, o BE não muda nada; e salva uma perda que sem BE iria ao stop', () => {
+    const win = one(run([bar(3, 102, 112)]), { be: { atR: 0.5, withCost: false } });
+    expect(win.wins).toBe(1);
+    expect(win.totalR).toBeCloseTo(2);
+    const loss = run([bar(3, 99, 101), bar(4, 90, 96)]); // volta à entrada e depois ao stop
+    expect(one(loss, {}).totalR).toBeCloseTo(-1);
+    expect(one(loss, { be: { atR: 0.5, withCost: false } }).totalR).toBeCloseTo(0);
+  });
+  it('só arma na vela seguinte e na mesma vela conta o stop', () => {
+    // a vela 2 chega ao gatilho E cai à entrada: sem armar ainda, o stop original não foi tocado → continua aberta
+    const bars = [bar(1, 99, 101), bar(2, 99.5, 103), bar(3, 101, 104)];
+    const com = one(bars, { be: { atR: 0.5, withCost: false } });
+    expect(com.scratches).toBe(0);
+    expect(com.open).toBe(1);
+  });
+  it('com folga = custos o BE sai ligeiramente positivo e o líquido fica a zero', () => {
+    const bars = run([bar(3, 100.6, 101)]); // com a folga (0,5 de preço = 0,1R) o stop está em 100,5
+    const com = one(bars, { cost: () => 0.5, be: { atR: 0.5, withCost: true } });
+    expect(com.scratches).toBe(0); // 100,6 > 100,5: ainda não tocou
+    const bars2 = run([bar(3, 100.3, 101)]);
+    const c2 = one(bars2, { cost: () => 0.5, be: { atR: 0.5, withCost: true } });
+    expect(c2.scratches).toBe(1);
+    expect(c2.totalR).toBeCloseTo(0.1); // +folga em R
+    expect(c2.netTotalR).toBeCloseTo(0); // menos o custo
+  });
+});
+
