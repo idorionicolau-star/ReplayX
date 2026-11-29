@@ -76,6 +76,8 @@ export interface PositionData {
   checks?: string[];
   tags?: string[];
   note?: string;
+  /** Deslocamento (px) dos campos Alvo, Stop e RR em relação ao sítio de origem, quando os arrastas. */
+  labelOffsets?: Partial<Record<'target' | 'stop' | 'rr', { dx: number; dy: number }>>;
 }
 
 /** Lote, risco e tipo de ordem de uma ferramenta de posição (calculados com o ativo e a conta atuais). */

@@ -93,6 +93,11 @@ export function BoxRules({ symbolId, d }: { symbolId: string; d: Drawing }) {
             </button>
           )}
         </div>
+        {data.labelOffsets && Object.keys(data.labelOffsets).length > 0 && (
+          <button type="button" className="mt-2 block text-[11px] text-muted underline-offset-2 hover:underline" onClick={() => patch({ labelOffsets: undefined })} data-testid="box-reset-labels">
+            {tr('Repor a posição dos campos Alvo, Stop e RR')}
+          </button>
+        )}
         <input
           defaultValue={data.note ?? ''}
           onBlur={(e) => e.target.value.trim() !== (data.note ?? '') && patch({ note: e.target.value.trim() })}

@@ -58,6 +58,12 @@ export interface BtOptions {
   cost?: (entry: number) => number;
 }
 
+/** Breakeven: quando o preço chega a `atR` (em R), o stop passa para a entrada (+ os custos, se `withCost`). */
+export interface BeOptions {
+  atR: number;
+  withCost: boolean;
+}
+
 /**
  * Backtest a partir das caixas de posição (Longa/Curta) desenhadas: cada caixa conta com as velas até à sua margem direita,
  * como na própria caixa, e só entra na estatística depois de o preço tocar na entrada e chegar ao alvo ou ao stop.
@@ -154,6 +160,41 @@ export interface WhatIfRow {
   /** Depois de custos: soma e média por trade (iguais ao bruto sem custos). */
   netTotalR: number;
   netAvgR: number | null;
+  /** Trades que saíram no breakeven (só com BE ligado): contam como fechados mas não como ganhos. */
+  scratches: number;
+}
+
+interface WhatIfEntry {
+  long: boolean;
+  entry: number;
+  stop: number;
+  risk: number;
+  costR: number;
+  from: Bar[];
+}
+
+/**
+ * Um trade com breakeven: o stop passa para a entrada (+ folga) na vela SEGUINTE àquela em que o preço chega ao gatilho
+ * (não se sabe a ordem dentro da vela, por isso é a hipótese prudente); na mesma vela conta primeiro o stop.
+ */
+function simulateBe(e: WhatIfEntry, rr: number, be: BeOptions): { status: 'tp' | 'sl' | 'be' | 'open'; end: number; r: number } {
+  const dir = e.long ? 1 : -1;
+  const target = e.entry + dir * rr * e.risk;
+  const trigger = e.entry + dir * be.atR * e.risk;
+  const offsetR = be.withCost ? e.costR : 0;
+  let stop = e.stop;
+  let armed = false;
+  for (const b of e.from) {
+    const hitS = e.long ? b.low <= stop : b.high >= stop;
+    const hitT = e.long ? b.high >= target : b.low <= target;
+    if (hitS) return armed ? { status: 'be', end: b.time, r: offsetR } : { status: 'sl', end: b.time, r: -1 };
+    if (hitT) return { status: 'tp', end: b.time, r: rr };
+    if (!armed && (e.long ? b.high >= trigger : b.low <= trigger)) {
+      armed = true;
+      stop = e.entry + dir * offsetR * e.risk;
+    }
+  }
+  return { status: 'open', end: 0, r: 0 };
 }
 
 /**
@@ -162,8 +203,8 @@ export interface WhatIfRow {
  * só com o alvo noutro sítio. Só entram as caixas em que a entrada foi tocada, por isso o conjunto de trades é igual
  * em todas as linhas. Se a mesma vela toca no alvo e no stop, conta o stop.
  */
-export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs: readonly number[], opts: BtOptions = {}): WhatIfRow[] {
-  const entries: { long: boolean; entry: number; stop: number; risk: number; costR: number; from: Bar[] }[] = [];
+export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs: readonly number[], opts: BtOptions & { be?: BeOptions } = {}): WhatIfRow[] {
+  const entries: WhatIfEntry[] = [];
   for (const d of drawings) {
     if ((d.type !== 'long' && d.type !== 'short') || !d.data || d.points.length < 2 || d.hidden) continue;
     const long = d.type === 'long';
@@ -178,13 +219,19 @@ export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs
     entries.push({ long, entry, stop, risk, costR: opts.cost ? Math.max(0, opts.cost(entry)) / risk : 0, from: bars.slice(lowerBound(bars, base.fillTime)) as Bar[] });
   }
   return rrs.map((rr) => {
-    const res: { end: number; r: number; c: number }[] = [];
+    const res: { end: number; r: number; c: number; kind: 'tp' | 'sl' | 'be' }[] = [];
     let open = 0;
     for (const e of entries) {
+      if (opts.be && opts.be.atR > 0) {
+        const o = simulateBe(e, rr, opts.be);
+        if (o.status === 'open') open++;
+        else res.push({ end: o.end, r: o.r, c: e.costR, kind: o.status });
+        continue;
+      }
       const target = e.long ? e.entry + rr * e.risk : e.entry - rr * e.risk;
       const o = positionOutcome(e.from, e.long, e.entry, e.stop, target);
-      if (o.status === 'tp') res.push({ end: o.endTime ?? 0, r: rr, c: e.costR });
-      else if (o.status === 'sl') res.push({ end: o.endTime ?? 0, r: -1, c: e.costR });
+      if (o.status === 'tp') res.push({ end: o.endTime ?? 0, r: rr, c: e.costR, kind: 'tp' });
+      else if (o.status === 'sl') res.push({ end: o.endTime ?? 0, r: -1, c: e.costR, kind: 'sl' });
       else open++;
     }
     res.sort((a, b) => a.end - b.end);
@@ -196,11 +243,13 @@ export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs
       peak = Math.max(peak, total);
       dd = Math.max(dd, peak - total);
     }
-    const wins = res.filter((t) => t.r > 0).length;
+    const wins = res.filter((t) => t.kind === 'tp').length;
+    const scratches = res.filter((t) => t.kind === 'be').length;
     const costSum = res.reduce((a, t) => a + t.c, 0);
     const avgCost = res.length ? costSum / res.length : 0;
     return {
       rr,
+      scratches,
       netTotalR: total - costSum,
       netAvgR: res.length ? (total - costSum) / res.length : null,
       trades: res.length,

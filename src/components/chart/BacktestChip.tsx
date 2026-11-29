@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, X } from 'lucide-react';
+import { BarChart3, GripVertical, X } from 'lucide-react';
+import { useDragPos } from '@/components/ui/useDragPos';
 import type { ChartController } from '@/chart/controller';
 import type { BtTrade } from '@/core/backtest';
 import { computeBacktest, MIN_PER_SESSION, ruleConsistency, sessionJournal, whatIfRR, type BtStats, type Consistency, type SessionJournal, type WhatIfRow } from '@/core/backtest';
@@ -45,7 +46,7 @@ function Curve({ curve }: { curve: number[] }) {
  * "E se o alvo fosse…?": as mesmas entradas e stops das caixas com outro RR. Só mexe no alvo, por isso mostra quanto
  * ganharias (ou perderias) com outro RR, sem refazer os trades.
  */
-function WhatIf({ rows, net }: { rows: WhatIfRow[]; net: boolean }) {
+function WhatIf({ rows, net, beAt, beCost, beRows, onBe }: { rows: WhatIfRow[]; net: boolean; beAt: number; beCost: boolean; beRows: WhatIfRow[] | null; onBe: (at: number, withCost: boolean) => void }) {
   const best = rows.reduce<WhatIfRow | null>((b, r) => (r.trades && (!b || (net ? r.netTotalR > b.netTotalR : r.totalR > b.totalR)) ? r : b), null);
   const n = rows[0]?.trades ?? 0;
   const open = Math.max(...rows.map((r) => r.open));
@@ -76,7 +77,50 @@ function WhatIf({ rows, net }: { rows: WhatIfRow[]; net: boolean }) {
           ))}
         </tbody>
       </table>
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]" data-testid="bt-be">
+        <span className="font-medium">{tr('Breakeven')}</span>
+        <select value={beAt} onChange={(e) => onBe(Number(e.target.value), beCost)} className="h-6 rounded border border-line bg-transparent px-1" aria-label={tr('Breakeven')} data-testid="bt-be-at">
+          <option value={0}>{tr('Desligado')}</option>
+          <option value={0.5}>{tr('aos 0,5R')}</option>
+          <option value={0.75}>{tr('aos 0,75R')}</option>
+          <option value={1}>{tr('aos 1R')}</option>
+        </select>
+        <label className={cn('flex items-center gap-1', beAt === 0 && 'opacity-50')}>
+          <input type="checkbox" checked={beCost} disabled={beAt === 0} onChange={(e) => onBe(beAt, e.target.checked)} data-testid="bt-be-cost" />
+          {tr('folga = custos')}
+        </label>
+      </div>
+      {beRows && (
+        <table className="mt-1 w-full text-[11px] tnum" data-testid="bt-be-table">
+          <thead className="text-muted">
+            <tr className="text-right">
+              <th className="text-left font-normal">{tr('Com BE')}</th>
+              <th className="pl-2 font-normal">{tr('Acerto')}</th>
+              <th className="pl-2 font-normal" title={tr('Trades que saíram no breakeven')}>BE</th>
+              <th className="pl-2 font-normal">{tr('R méd.')}</th>
+              <th className="pl-2 font-normal" title={tr('Diferença no R médio contra o mesmo alvo sem breakeven')}>Δ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {beRows.map((r, i) => {
+              const base = rows[i];
+              const avg = r.netAvgR;
+              const delta = avg !== null && base?.netAvgR !== null && base?.netAvgR !== undefined ? avg - base.netAvgR : null;
+              return (
+                <tr key={r.rr} className="text-right" data-testid={`bt-be-${r.rr}`}>
+                  <td className="text-left">{rrLabel(r.rr)}</td>
+                  <td className="pl-2">{r.hitRate === null ? '—' : `${Math.round(r.hitRate * 100)}%`}</td>
+                  <td className="pl-2">{r.scratches}</td>
+                  <td className={cn('pl-2', avg === null ? undefined : avg > 0 ? 'text-up' : 'text-down')}>{avg === null ? '—' : `${signed(avg)}R`}</td>
+                  <td className={cn('pl-2', delta === null ? undefined : delta > 0.005 ? 'text-up' : delta < -0.005 ? 'text-down' : 'text-muted')}>{delta === null ? '—' : signed(delta)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
       <p className="mt-1.5 text-[10px] leading-snug text-faint">
+        {beAt > 0 && `${tr('Breakeven: o stop passa para a entrada{0} na vela seguinte àquela em que o preço chega ao gatilho (hipótese prudente); os que saem no BE contam como fechados, não como ganhos.', beCost ? ` ${tr('mais os custos')}` : '')} `}
         {tr('Mesmas entradas, stops e velas ({0} trades); só muda o alvo, e a vela que toca no alvo e no stop conta o stop. Um alvo mais longo pode demorar mais do que a caixa.', n)}
         {open > 0 && ` ${tr('{0} ainda sem alvo nem stop nas velas que há.', open)}`}
         {n < 30 && ` ${tr('Com menos de 30 trades, a diferença entre linhas pode ser só sorte.')}`}
@@ -456,7 +500,12 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const tz = useSettings((s) => s.timezone);
   const drawings = useDrawings((s) => s.bySymbol[symbolId] ?? EMPTY);
   const [open, setOpen] = useState(false);
+  const [be, setBe] = useState<{ at: number; withCost: boolean }>({ at: 0, withCost: true });
   const [view, setView] = useState<'whatif' | 'sessions' | 'consistency' | 'halves' | 'rules' | 'prop' | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const chipPos = useSettings((s) => s.backtestChipPos);
+  const setSettings = useSettings((s) => s.set);
+  const { drag, onGrip } = useDragPos(wrapRef, (p) => setSettings({ backtestChipPos: p }));
   const costMode = useSettings((s) => s.costMode);
   const checklist = useSettings((s) => s.checklist);
   const pauseLosses = useSettings((s) => s.pauseLosses);
@@ -477,6 +526,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const costFn = useMemo(() => (cost && sym ? (entry: number) => costInPrice(cost, sym, entry) : undefined), [cost, sym]);
   const stats: BtStats = useMemo(() => computeBacktest(drawings, ctrl.bars, { cost: costFn }), [drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (open && view === 'whatif' ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR, { cost: costFn }) : null), [open, view, drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const beRows = useMemo(() => (open && view === 'whatif' && be.at > 0 ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR, { cost: costFn, be: { atR: be.at, withCost: be.withCost } }) : null), [open, view, drawings, ctrl, key, costFn, be]); // eslint-disable-line react-hooks/exhaustive-deps
   const confidence = useMemo(() => (open ? sampleConfidence(stats.trades) : null), [open, stats]);
   const ruleJ = useMemo(() => (open && view === 'rules' ? ruleJournal(stats.trades, checklist) : null), [open, view, stats, checklist]);
   const tagsJ = useMemo(() => (open && view === 'rules' ? tagJournal(stats.trades) : null), [open, view, stats]);
@@ -507,8 +557,21 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   if (!enabled || stats.boxes === 0) return null;
   const closed = stats.trades.length;
   const tone = stats.totalR > 0 ? 'text-up' : stats.totalR < 0 ? 'text-down' : 'text-muted';
+  const placed = drag ?? chipPos;
+  // o cartão abre para a esquerda do selo; se o selo está perto da margem esquerda, abre para a direita
+  const panelLeft = !!placed && placed.x < 310;
   return (
-    <div className="absolute top-2 right-[76px] z-20" onPointerDown={(e) => e.stopPropagation()} data-testid="backtest">
+    <div ref={wrapRef} className={cn('absolute z-20 flex items-start gap-0.5', !placed && 'top-2 right-[76px]')} style={placed ? { left: placed.x, top: placed.y } : undefined} onPointerDown={(e) => e.stopPropagation()} data-testid="backtest">
+      <span
+        onPointerDown={onGrip}
+        onDoubleClick={() => setSettings({ backtestChipPos: null })}
+        className="flex h-7 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded text-faint hover:bg-hover active:cursor-grabbing"
+        title={tr('Arrastar o selo (duplo toque para o repor)')}
+        data-testid="backtest-grip"
+      >
+        <GripVertical size={14} />
+      </span>
+      <div className="relative">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
@@ -529,7 +592,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
         )}
       </button>
       {open && (
-        <div className="absolute top-9 right-0 max-h-[70vh] w-[300px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-line bg-elev p-3 shadow-pop" data-testid="backtest-panel">
+        <div className={cn('absolute top-9 max-h-[70vh] w-[300px] max-w-[calc(100vw-24px)] overflow-y-auto', panelLeft ? 'left-0' : 'right-0', 'rounded-lg border border-line bg-elev p-3 shadow-pop')} data-testid="backtest-panel">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-[13px] font-semibold">{tr('Backtest das caixas de posição')}</span>
             <button type="button" aria-label={tr('Fechar')} onClick={() => setOpen(false)} className="rounded p-1 text-muted hover:bg-hover hover:text-text">
@@ -608,7 +671,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
               ))}
             </div>
           )}
-          {rows && <WhatIf rows={rows} net={stats.avgCostR > 0} />}
+          {rows && <WhatIf rows={rows} net={stats.avgCostR > 0} beAt={be.at} beCost={be.withCost} beRows={beRows} onBe={(at, withCost) => setBe({ at, withCost })} />}
           {halves && <HalvesView h={halves} />}
           {ruleJ && tagsJ && <RulesView j={ruleJ} tags={tagsJ} labelOf={(id) => tr(checklist.find((c) => c.id === id)?.label ?? id)} />}
           {open && view === 'prop' && <PropView trades={stats.trades} />}
@@ -637,6 +700,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
           <p className="mt-2 text-[10px] leading-snug text-faint">{tr('Conta só as caixas em que o preço tocou na entrada e depois chegou ao alvo (+RR) ou ao stop (−1R); se a mesma vela toca nos dois, conta o stop. Vale para este símbolo e para as velas até à margem direita de cada caixa.')}</p>
         </div>
       )}
+      </div>
     </div>
   );
 }
