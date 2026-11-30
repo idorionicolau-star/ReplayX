@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { inferTf, parseBarsCsv, parseStamp } from '@/core/csvImport';
+import { combineParsed, inferTf, parseBarsCsv, parseStamp } from '@/core/csvImport';
 import { addCsvSeries, csvDb, csvProvider, initCsv, listCsv, mergeSeries, removeCsvSeries, resetCsv, type CsvRecord } from '@/core/feed/csv';
 import { DataFeed } from '@/core/feed/datafeed';
 import { resolveSymbol } from '@/core/symbols';
@@ -93,6 +93,31 @@ describe('importar CSV: leitura', () => {
     expect(inferTf(times)).toBe('5m');
     expect(inferTf([1, 8, 15, 22])).toBeNull();
     expect(parseBarsCsv(mt5(10), { utcOffsetHours: 0, tf: '5m' }).tf).toBe('5m');
+  });
+});
+
+describe('importar CSV: vários ficheiros', () => {
+  const p = (txt: string) => parseBarsCsv(txt, { utcOffsetHours: 0 });
+  it('junta ficheiros (um por ano), sem repetir horas, mesmo fora de ordem', () => {
+    const a = p(mt5(10, '2024-01-02T10:00:00Z'));
+    const b = p(mt5(10, '2024-01-02T10:08:00Z')); // 2 velas em comum
+    const c = p(mt5(5, '2023-12-29T10:00:00Z')); // mais antigo, dado depois
+    const r = combineParsed([{ name: 'a', res: a }, { name: 'b', res: b }, { name: 'c', res: c }]);
+    expect(r.error).toBeUndefined();
+    expect(r.bars).toHaveLength(10 + 10 - 2 + 5);
+    expect(r.bars[0].time).toBe(D('2023-12-29T10:00:00Z'));
+    expect(r.bars.every((x, i) => i === 0 || x.time > r.bars[i - 1].time)).toBe(true);
+    expect(r.warnings.join(' ')).toContain('2 velas');
+  });
+  it('recusa misturar intervalos e ignora o ficheiro ilegível com aviso', () => {
+    const m1 = p(mt5(10));
+    const m5 = p(mt5(10, '2024-01-03T10:00:00Z', 300));
+    expect(combineParsed([{ name: 'a', res: m1 }, { name: 'b', res: m5 }]).error).toContain('1m, 5m');
+    const bad = p('nome,idade\nana,3\nrui,5');
+    const r = combineParsed([{ name: 'a', res: m1 }, { name: 'mau', res: bad }]);
+    expect(r.error).toBeUndefined();
+    expect(r.bars).toHaveLength(10);
+    expect(r.warnings.join(' ')).toContain('mau');
   });
 });
 

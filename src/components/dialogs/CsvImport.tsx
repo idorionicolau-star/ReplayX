@@ -5,7 +5,7 @@ import { FileUp, Trash2, X } from 'lucide-react';
 import { useUi } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
 import { addCsvSeries, csvTicker, initCsv, listCsv, removeCsvSeries, type CsvMeta } from '@/core/feed/csv';
-import { CSV_TFS, parseBarsCsv, type CsvParseResult } from '@/core/csvImport';
+import { combineParsed, CSV_TFS, parseBarsCsv, type CsvParseResult } from '@/core/csvImport';
 import type { AssetClass } from '@/core/types';
 import { Spinner } from '@/components/ui/Spinner';
 import { toast } from '@/components/ui/Toast';
@@ -46,7 +46,8 @@ export function CsvImport() {
 
 function CsvImportDialog() {
   const close = () => useUi.getState().set({ csvImport: false });
-  const [text, setText] = useState<string | null>(null);
+  const [files, setFiles] = useState<{ name: string; text: string }[] | null>(null);
+  const [progress, setProgress] = useState('');
   const [fileName, setFileName] = useState('');
   const [name, setName] = useState('');
   const [cls, setCls] = useState<AssetClass>('forex');
@@ -68,26 +69,46 @@ function CsvImportDialog() {
 
   // lê outra vez quando muda o fuso ou o intervalo (deixa o ecrã respirar antes: ficheiros grandes demoram)
   useEffect(() => {
-    if (text === null) return;
+    if (files === null) return;
     const key = `${fileId}|${offset}|${tf}`;
-    const t = setTimeout(() => {
-      setRes(parseBarsCsv(text, { utcOffsetHours: offset, tf: tf || undefined }));
+    let alive = true;
+    const run = async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      const parts: { name: string; res: CsvParseResult }[] = [];
+      for (let i = 0; i < files.length; i++) {
+        if (!alive) return;
+        if (files.length > 1) setProgress(tr('A ler o ficheiro {0} de {1}…', i + 1, files.length));
+        await new Promise((r) => setTimeout(r, 0)); // deixa o ecrã mostrar o progresso
+        parts.push({ name: files[i].name, res: parseBarsCsv(files[i].text, { utcOffsetHours: offset, tf: tf || undefined }) });
+      }
+      if (!alive) return;
+      setRes(combineParsed(parts));
+      setProgress('');
       setDoneKey(key);
-    }, 30);
-    return () => clearTimeout(t);
-  }, [text, offset, tf, fileId]);
-  const busy = loading || (text !== null && doneKey !== `${fileId}|${offset}|${tf}`);
+    };
+    void run();
+    return () => {
+      alive = false;
+    };
+  }, [files, offset, tf, fileId]);
+  const busy = loading || (files !== null && doneKey !== `${fileId}|${offset}|${tf}`);
 
-  const pick = async (f: File | undefined) => {
-    if (!f) return;
+  const pick = async (list: FileList | null) => {
+    const picked = list ? [...list] : [];
+    if (!picked.length) return;
     setLoading(true);
     setRes(null);
     try {
-      const t = await f.text();
-      setFileName(f.name);
-      setName(csvTicker(f.name.replace(/\.[^.]+$/, '')));
+      const read: { name: string; text: string }[] = [];
+      for (let i = 0; i < picked.length; i++) {
+        if (picked.length > 1) setProgress(tr('A abrir o ficheiro {0} de {1}…', i + 1, picked.length));
+        read.push({ name: picked[i].name, text: await picked[i].text() });
+      }
+      read.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      setFileName(read.length > 1 ? tr('{0} ficheiros', read.length) : read[0].name);
+      setName(csvTicker(read[0].name.replace(/\.[^.]+$/, '')));
       setTf('');
-      setText(t);
+      setFiles(read);
       setFileId((n) => n + 1);
     } catch {
       toast(tr('Não consegui abrir o ficheiro.'), { kind: 'error' });
@@ -138,15 +159,16 @@ function CsvImportDialog() {
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[13px]">
           <p className="text-muted">
-            {tr('Ficheiro de velas (OHLC) exportado do MetaTrader 5 (Ver → Símbolos → Barras → Exportar), TradingView e outros. Fica só neste dispositivo: não é enviado a nenhum servidor.')}
+            {tr('Um ou vários ficheiros de velas (OHLC), por exemplo um por ano, exportados do MetaTrader 5 (Ver → Símbolos → Barras → Exportar), TradingView e outros. Fica só neste dispositivo: não é enviado a nenhum servidor.')}
           </p>
           <div>
-            <input ref={fileRef} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" data-testid="csv-file" onChange={(e) => void pick(e.target.files?.[0])} />
+            <input ref={fileRef} type="file" multiple accept=".csv,.txt,text/csv,text/plain" className="hidden" data-testid="csv-file" onChange={(e) => void pick(e.target.files)} />
             <button type="button" onClick={() => fileRef.current?.click()} className="h-9 rounded-md bg-accent px-4 text-[13px] font-semibold text-white hover:brightness-110">
-              {fileName ? tr('Escolher outro ficheiro') : tr('Escolher ficheiro CSV')}
+              {fileName ? tr('Escolher outros ficheiros') : tr('Escolher ficheiros CSV')}
             </button>
             {fileName && <span className="ml-3 text-muted">{fileName}</span>}
             {busy && <Spinner size={14} className="ml-3 inline text-muted" />}
+            {busy && progress && <span className="ml-2 text-muted" data-testid="csv-progress">{progress}</span>}
           </div>
 
           {res?.error && (

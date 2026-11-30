@@ -293,3 +293,39 @@ export function parseBarsCsv(text: string, opts: CsvParseOptions): CsvParseResul
   if (fixed) warnings.push(tr('{0} velas tinham máximo/mínimo incoerentes e foram corrigidas.', fixed));
   return { bars, tf, precision: inferPrecision(prices, 2), hasVolume: anyVol, rows, skipped, duplicates, fixed, warnings };
 }
+
+/**
+ * Junta vários ficheiros lidos num só (ex.: um por ano). Ficheiros que não se leem são ignorados com aviso;
+ * se o intervalo das velas for diferente entre ficheiros, não se junta (misturaria M1 com M5).
+ * Nas horas repetidas ganha o ficheiro que vem depois.
+ */
+export function combineParsed(parts: { name: string; res: CsvParseResult }[]): CsvParseResult {
+  const ok = parts.filter((p) => !p.res.error);
+  if (!ok.length) return parts[0]?.res ?? emptyResult(tr('Sem ficheiros.'));
+  if (ok.length === 1 && parts.length === 1) return ok[0].res;
+  const warnings: string[] = [];
+  for (const p of parts) if (p.res.error) warnings.push(tr('{0}: {1}', p.name, p.res.error));
+  for (const p of ok) for (const w of p.res.warnings) warnings.push(parts.length > 1 ? tr('{0}: {1}', p.name, w) : w);
+  const tfs = new Set(ok.map((p) => p.res.tf).filter((t): t is string => !!t));
+  const tf = ok.find((p) => p.res.tf)?.res.tf ?? null;
+  if (tfs.size > 1) {
+    return { ...emptyResult(tr('Os ficheiros têm intervalos diferentes ({0}). Importe só ficheiros do mesmo intervalo.', [...tfs].join(', '))), warnings };
+  }
+  const map = new Map<number, Bar>();
+  for (const p of ok) for (const b of p.res.bars) map.set(b.time, b);
+  const bars = [...map.values()].sort((a, b) => a.time - b.time);
+  const total = ok.reduce((n, p) => n + p.res.bars.length, 0);
+  const overlap = total - bars.length;
+  if (overlap > 0) warnings.push(tr('{0} velas apareciam em mais de um ficheiro e foram juntadas.', overlap));
+  return {
+    bars,
+    tf,
+    precision: Math.max(...ok.map((p) => p.res.precision)),
+    hasVolume: ok.some((p) => p.res.hasVolume),
+    rows: ok.reduce((n, p) => n + p.res.rows, 0),
+    skipped: ok.reduce((n, p) => n + p.res.skipped, 0),
+    duplicates: ok.reduce((n, p) => n + p.res.duplicates, 0),
+    fixed: ok.reduce((n, p) => n + p.res.fixed, 0),
+    warnings,
+  };
+}
