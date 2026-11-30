@@ -8,6 +8,7 @@ import type { AssetClass, SymbolInfo } from '@/core/types';
 import { binanceProvider } from '@/core/feed/binance';
 import { yahooProvider } from '@/core/feed/yahoo';
 import { loadDerivSymbols } from '@/core/feed/deriv';
+import { initCsv } from '@/core/feed/csv';
 import { AssetIcon } from '@/components/chart/AssetIcon';
 import { Spinner } from '@/components/ui/Spinner';
 import { cn } from '@/components/ui/cn';
@@ -15,7 +16,8 @@ import { toast } from '@/components/ui/Toast';
 import { createPortal } from 'react-dom';
 import { tr } from '@/i18n';
 
-const TABS: { id: 'all' | AssetClass; label: string }[] = [
+type Tab = 'all' | 'csv' | AssetClass;
+const TABS: { id: Tab; label: string }[] = [
   { id: 'all', label: tr('Todos') },
   { id: 'synthetic', label: tr('Sintéticos') },
   { id: 'forex', label: 'Forex' },
@@ -25,6 +27,7 @@ const TABS: { id: 'all' | AssetClass; label: string }[] = [
   { id: 'stocks', label: tr('Ações') },
   { id: 'futures', label: tr('Futuros') },
   { id: 'demo', label: tr('Simulado') },
+  { id: 'csv', label: tr('Importados') },
 ];
 
 function score(s: SymbolInfo, q: string): number {
@@ -55,7 +58,7 @@ function SymbolSearchDialog() {
   const watch = useWorkspace((s) => s.watchlists.find((w) => w.id === s.activeWatchlist));
   const recent = useWorkspace((s) => s.recent);
   const [q, setQRaw] = useState(initial);
-  const [tab, setTabRaw] = useState<'all' | AssetClass>('all');
+  const [tab, setTabRaw] = useState<Tab>('all');
   const [remote, setRemote] = useState<SymbolInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState(0);
@@ -67,7 +70,7 @@ function SymbolSearchDialog() {
     setQRaw(v);
     setSel(0);
   };
-  const setTab = (v: 'all' | AssetClass) => {
+  const setTab = (v: Tab) => {
     setTabRaw(v);
     setSel(0);
   };
@@ -77,6 +80,7 @@ function SymbolSearchDialog() {
     loadDerivSymbols()
       .then(() => setVersion((v) => v + 1))
       .catch(() => undefined);
+    void initCsv().then(() => setVersion((v) => v + 1));
     return () => clearTimeout(t);
   }, []);
 
@@ -106,11 +110,11 @@ function SymbolSearchDialog() {
     const pool = new Map<string, SymbolInfo>();
     for (const s of allSymbols()) pool.set(s.id, s);
     if (query.length >= 2) for (const s of remote) if (!pool.has(s.id)) pool.set(s.id, s);
-    let list = Array.from(pool.values()).filter((s) => tab === 'all' || s.assetClass === tab);
+    let list = Array.from(pool.values()).filter((s) => tab === 'all' || (tab === 'csv' ? s.provider === 'csv' : s.assetClass === tab));
     if (!query) {
       const rec = recent.map((id) => pool.get(id)).filter(Boolean) as SymbolInfo[];
       const rest = list.filter((s) => !recent.includes(s.id));
-      list = [...rec.filter((s) => tab === 'all' || s.assetClass === tab), ...rest];
+      list = [...rec.filter((s) => tab === 'all' || (tab === 'csv' ? s.provider === 'csv' : s.assetClass === tab)), ...rest];
       return list.slice(0, 200);
     }
     return list
@@ -182,6 +186,22 @@ function SymbolSearchDialog() {
           ))}
         </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1">
+          {tab === 'csv' && (
+            <div className="flex items-center gap-3 px-4 py-2 text-[12px] text-muted">
+              <button
+                type="button"
+                data-testid="csv-open"
+                onClick={() => {
+                  close();
+                  useUi.getState().set({ csvImport: true });
+                }}
+                className="h-8 shrink-0 rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-110"
+              >
+                {tr('Importar CSV')}
+              </button>
+              <span>{tr('Velas do MetaTrader ou de outra fonte, só neste dispositivo.')}</span>
+            </div>
+          )}
           {!q && recent.length > 0 && <div className="px-4 pt-1 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{tr('Recentes e populares')}</div>}
           {results.map((s, i) => {
             const inWatch = watch?.symbols.includes(s.id);
@@ -214,7 +234,7 @@ function SymbolSearchDialog() {
               </div>
             );
           })}
-          {!results.length && !loading && <div className="px-4 py-10 text-center text-[13px] text-muted">{tr('Nenhum símbolo encontrado.')}</div>}
+          {!results.length && !loading && tab !== 'csv' && <div className="px-4 py-10 text-center text-[13px] text-muted">{tr('Nenhum símbolo encontrado.')}</div>}
         </div>
         <div className="border-t border-line px-4 py-2 text-[11px] text-muted">{tr('↑ ↓ para navegar · Enter para escolher · cripto: todos os pares da Binance · ações/futuros: Yahoo Finance')}</div>
       </div>

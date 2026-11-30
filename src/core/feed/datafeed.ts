@@ -9,6 +9,7 @@ import { binanceProvider } from './binance';
 import { derivProvider } from './deriv';
 import { yahooProvider } from './yahoo';
 import { demoProvider } from './demo';
+import { csvProvider, onCsvChanged } from './csv';
 
 export interface HistoryResult {
   bars: Bar[];
@@ -297,6 +298,11 @@ export class DataFeed {
     this.stores.clear();
   }
 
+  /** Esquece as velas em memória de um símbolo (ex.: depois de reimportar o CSV). */
+  forget(symbolId: string) {
+    for (const k of [...this.stores.keys()]) if (k.startsWith(`${symbolId}|`)) this.stores.delete(k);
+  }
+
   /** Índice auxiliar exportado para testes. */
   static lowerBound = lowerBound;
 }
@@ -306,6 +312,7 @@ export const PROVIDERS: Record<ProviderId, Provider> = {
   deriv: derivProvider,
   yahoo: yahooProvider,
   demo: demoProvider,
+  csv: csvProvider,
 };
 
 /** Intervalos que o símbolo permite: segundos só nas fontes que os têm, depois os habituais. */
@@ -319,3 +326,4 @@ export function dataFeed(): DataFeed {
   if (!feed) feed = new DataFeed(PROVIDERS);
   return feed;
 }
+onCsvChanged((id) => feed?.forget(id));
