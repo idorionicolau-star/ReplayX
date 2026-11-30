@@ -94,7 +94,13 @@ test('backtest: diário por sessão e "estou a seguir as mesmas regras?" abrem n
   // replay: a barra mostra a sessão da data atual
   await page.getByRole('button', { name: 'Fechar', exact: true }).last().click();
   await page.click('[data-testid=replay-button]');
-  await page.mouse.click(600, 450);
+  // uma vela perto do fim, longe da caixa e do selo (a posição do gráfico muda com a hora dos dados simulados)
+  const cx = await page.evaluate(() => {
+    const c = [...(window as unknown as { __rxCharts: Map<string, { bars: { time: number }[]; timeToX(t: number): number }> }).__rxCharts.values()][0];
+    return c.timeToX(c.bars[c.bars.length - 15].time);
+  });
+  const cv = (await page.locator('canvas').first().boundingBox())!;
+  await page.mouse.click(cv.x + cx, 450);
   await expect(page.getByTestId('replay-bar')).toBeVisible();
   await expect(page.getByTestId('replay-session')).toHaveText(/Ásia|Londres|Nova Iorque|Fora de horas/);
 });

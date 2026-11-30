@@ -65,4 +65,7 @@ export const EN_6: Record<string, string> = {
   'A cópia da nuvem de "{0}" está incompleta.': 'The cloud copy of "{0}" is incomplete.',
   'Por trade': 'Per trade',
   '{0} sem entrada': '{0} not filled',
+  'Replay sincronizado com outro aparelho da conta.': 'Replay synced with another device on your account.',
+  'Vários aparelhos': 'Multiple devices',
+  'Replay e desenhos em tempo real entre os meus aparelhos (mesma conta)': 'Replay and drawings in real time across my devices (same account)',
 };
