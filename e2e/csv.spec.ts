@@ -48,9 +48,9 @@ test('importar CSV: lê o ficheiro do MT5, abre o símbolo, mantém-no depois de
   await waitBars(page, 100);
   const after = await page.evaluate(() => {
     const c = [...(window as unknown as { __rxCharts: Map<string, { symbol: { id: string; precision: number }; bars: { time: number }[] }> }).__rxCharts.values()][0];
-    return { id: c.symbol.id, last: c.bars[c.bars.length - 1].time };
+    return { id: c.symbol.id, last: c.bars[c.bars.length - 1].time, precision: c.symbol.precision };
   });
-  expect(after).toEqual({ id: 'CSV:GBPUSD-ALPHA', last: info.last });
+  expect(after).toEqual({ id: 'CSV:GBPUSD-ALPHA', last: info.last, precision: 5 });
 
   // replay a meio da série e uma caixa de posição → o backtest funciona com estes dados
   await page.click('[data-testid=replay-button]');
