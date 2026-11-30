@@ -264,6 +264,99 @@ export function whatIfRR(drawings: readonly Drawing[], bars: readonly Bar[], rrs
   });
 }
 
+/** Uma linha de "e se a entrada fosse…": o mesmo stop e o mesmo alvo, com a entrada noutro nível do recuo. */
+export interface EntryRow {
+  /** Profundidade do recuo medida do extremo (0) para a origem (1): 0,5 é o centro. */
+  level: number;
+  /** Alvo ÷ risco médio com esta entrada (varia: entrar mais fundo dá mais RR, mais raso dá menos). */
+  rr: number | null;
+  /** Fechados, ganhos, abertos e caixas em que o preço chegou ao alvo/stop sem tocar na entrada ("não entrou"). */
+  trades: number;
+  wins: number;
+  open: number;
+  missed: number;
+  hitRate: number | null;
+  totalR: number;
+  avgR: number | null;
+  netTotalR: number;
+  netAvgR: number | null;
+  maxDrawdownR: number;
+  /** Acerto mínimo para não perder com este RR médio (com custos). */
+  breakEven: number | null;
+}
+
+/** Os níveis que se comparam por omissão (0,618 e 0,71 são os de Fibonacci mais usados). */
+export const ENTRY_LEVELS = [0.3, 0.4, 0.5, 0.6, 0.618, 0.7, 0.71, 0.8, 0.9] as const;
+
+/**
+ * E se a entrada fosse noutro ponto do recuo? Cada caixa tem a origem do movimento no stop e o extremo no outro lado;
+ * a tua entrada está em `base` (0,5 = centro), o que fixa o extremo. Para cada nível refaz o trade com a entrada nesse
+ * nível e o MESMO stop e o MESMO alvo (por isso o RR muda), como ordem limite: só entra se o preço lá chegar dentro da
+ * margem da caixa antes de tocar no alvo ou no stop; senão conta como "não entrou". Depois de entrar segue as velas sem limite,
+ * como no "e se o alvo fosse". Se a mesma vela toca no alvo e no stop, conta o stop.
+ */
+export function whatIfEntry(drawings: readonly Drawing[], bars: readonly Bar[], levels: readonly number[], base: number, opts: BtOptions = {}): EntryRow[] {
+  const d0 = Math.min(0.95, Math.max(0.05, base));
+  const boxes = drawings.filter((d) => (d.type === 'long' || d.type === 'short') && d.data && d.points.length >= 2 && !d.hidden);
+  return levels.map((level) => {
+    const res: { end: number; r: number; c: number; win: boolean; rr: number }[] = [];
+    let open = 0;
+    let missed = 0;
+    for (const d of boxes) {
+      const long = d.type === 'long';
+      const entry0 = d.points[0].price;
+      const { stop, target } = d.data!;
+      // extremo a partir da entrada de base: entry0 = E − d0 · (E − stop)
+      const extreme = (entry0 - d0 * stop) / (1 - d0);
+      const entry = extreme - level * (extreme - stop);
+      const risk = Math.abs(entry - stop);
+      const reward = long ? target - entry : entry - target;
+      if (!(risk > 0) || !(reward > 0) || (long ? entry < stop : entry > stop)) continue;
+      const t0 = d.points[0].time;
+      const t1 = Math.max(t0, d.points[1].time);
+      const first = positionOutcome(bars.slice(lowerBound(bars, t0), upperBound(bars, t1)), long, entry, stop, target);
+      if (first.status === 'missed') {
+        missed++;
+        continue;
+      }
+      if (first.fillTime === null) continue; // à espera: ainda não é trade
+      const o = positionOutcome(bars.slice(lowerBound(bars, first.fillTime)), long, entry, stop, target);
+      const c = opts.cost ? Math.max(0, opts.cost(entry)) / risk : 0;
+      const rr = reward / risk;
+      if (o.status === 'tp') res.push({ end: o.endTime ?? 0, r: rr, c, win: true, rr });
+      else if (o.status === 'sl') res.push({ end: o.endTime ?? 0, r: -1, c, win: false, rr });
+      else open++;
+    }
+    res.sort((a, b) => a.end - b.end);
+    let total = 0;
+    let peak = 0;
+    let dd = 0;
+    for (const t of res) {
+      total += t.r;
+      peak = Math.max(peak, total);
+      dd = Math.max(dd, peak - total);
+    }
+    const costSum = res.reduce((a, t) => a + t.c, 0);
+    const wins = res.filter((t) => t.win).length;
+    const rr = res.length ? res.reduce((a, t) => a + t.rr, 0) / res.length : null;
+    return {
+      level,
+      rr,
+      trades: res.length,
+      wins,
+      open,
+      missed,
+      hitRate: res.length ? wins / res.length : null,
+      totalR: total,
+      avgR: res.length ? total / res.length : null,
+      netTotalR: total - costSum,
+      netAvgR: res.length ? (total - costSum) / res.length : null,
+      maxDrawdownR: dd,
+      breakEven: rr === null ? null : (1 + costSum / res.length) / (1 + rr),
+    };
+  });
+}
+
 /** Uma sessão no diário: como correram os trades que entraram nela. */
 export interface SessionRow {
   id: SessionId;

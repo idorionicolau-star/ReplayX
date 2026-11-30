@@ -53,8 +53,16 @@ test('backtest: "E se o alvo fosse…?" compara de 1:1 a 1:20 com as mesmas entr
   await expect(page.getByTestId('bt-whatif')).toContainText('E se o alvo fosse');
   await expect(page.getByTestId('bt-whatif')).toContainText('1:1,5');
   await expect(page.getByTestId('bt-whatif')).toContainText('1 trades');
+  // e se a entrada fosse noutro ponto do recuo
+  await expect(page.getByTestId('bt-entry')).toBeVisible();
+  for (const l of ['0.3', '0.4', '0.5', '0.6', '0.618', '0.7', '0.71', '0.8', '0.9']) await expect(page.getByTestId(`bt-entry-${l}`)).toBeVisible();
+  await expect(page.getByTestId('bt-entry-0.5')).toContainText('(a tua)');
+  await page.getByTestId('bt-entry-base').selectOption({ label: '60%' });
+  await expect(page.getByTestId('bt-entry-0.6')).toContainText('(a tua)');
+  await expect(page.getByTestId('bt-entry')).toContainText('50% é o centro');
   await toggle.click();
   await expect(page.getByTestId('bt-whatif')).toHaveCount(0);
+  await expect(page.getByTestId('bt-entry')).toHaveCount(0);
 });
 
 test('backtest: diário por sessão e "estou a seguir as mesmas regras?" abrem no cartão; o replay mostra a sessão', async ({ page }) => {

@@ -4,7 +4,7 @@ import { BarChart3, GripVertical, X } from 'lucide-react';
 import { useDragPos } from '@/components/ui/useDragPos';
 import type { ChartController } from '@/chart/controller';
 import type { BtTrade } from '@/core/backtest';
-import { computeBacktest, MIN_PER_SESSION, ruleConsistency, sessionJournal, whatIfRR, type BtStats, type Consistency, type SessionJournal, type WhatIfRow } from '@/core/backtest';
+import { computeBacktest, MIN_PER_SESSION, ruleConsistency, sessionJournal, ENTRY_LEVELS, whatIfEntry, whatIfRR, type BtStats, type Consistency, type SessionJournal, type EntryRow, type WhatIfRow } from '@/core/backtest';
 import { sessionHours, sessionLabel } from '@/core/sessions';
 import { COST_UNIT_LABEL, costInPrice, resolveCost, type Cost } from '@/core/costs';
 import { pauseCheck, ruleJournal, tagJournal, type RuleJournal, type TagRow } from '@/core/btControl';
@@ -21,6 +21,8 @@ const signed = (v: number, d = 2) => `${v > 0 ? '+' : ''}${v.toFixed(d)}`;
 const EMPTY: never[] = [];
 // do alvo curto ao "movimento grande" (escalonamento): 1:10 e 1:20 mostram quantas entradas chegariam tão longe antes do stop
 const WHAT_IF_RR = [1, 1.5, 2, 3, 5, 10, 20];
+const BASE_LEVELS = [0.3, 0.4, 0.5, 0.6, 0.7];
+const pctLabel = (l: number) => `${String(Math.round(l * 1000) / 10).replace('.', ',')}%`;
 const rrLabel = (rr: number) => `1:${String(rr).replace('.', ',')}`;
 
 /** Curva do R acumulado (SVG simples), com a linha do zero. */
@@ -39,6 +41,61 @@ function Curve({ curve }: { curve: number[] }) {
       <line x1="0" x2={W} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity=".25" strokeDasharray="3 3" />
       {curve.length > 1 && <polyline points={pts} fill="none" stroke={up ? '#089981' : '#f23645'} strokeWidth="1.6" strokeLinejoin="round" />}
     </svg>
+  );
+}
+
+/**
+ * "E se a entrada fosse noutro ponto do recuo?": o mesmo stop e alvo, com a entrada no centro, mais fundo ou mais raso.
+ * O nível mede-se do extremo (0%) para a origem, onde está o stop (100%): 50% é o centro, 90% está quase no stop.
+ */
+function EntryWhatIf({ rows, base, onBase, net }: { rows: EntryRow[]; base: number; onBase: (v: number) => void; net: boolean }) {
+  const best = rows.reduce<EntryRow | null>((b, r) => (r.trades && (!b || (net ? r.netTotalR > b.netTotalR : r.totalR > b.totalR)) ? r : b), null);
+  return (
+    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-entry">
+      <div className="mb-1 text-[11px] font-semibold">{tr('E se a entrada fosse noutro ponto?')}</div>
+      <div className="mb-1 flex items-center gap-1.5 text-[11px]">
+        <span className="text-muted">{tr('A tua entrada está a')}</span>
+        <select value={base} onChange={(e) => onBase(Number(e.target.value))} className="h-6 rounded border border-line bg-transparent px-1" aria-label={tr('A tua entrada está a')} data-testid="bt-entry-base">
+          {BASE_LEVELS.map((l) => (
+            <option key={l} value={l}>
+              {pctLabel(l)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <table className="w-full text-[11px] tnum">
+        <thead className="text-muted">
+          <tr className="text-right">
+            <th className="text-left font-normal">{tr('Entrada')}</th>
+            <th className="pl-2 font-normal" title={tr('Alvo ÷ risco médio com esta entrada')}>RR</th>
+            <th className="pl-2 font-normal" title={tr('Caixas em que o preço foi ao alvo ou ao stop sem chegar a esta entrada')}>{tr('Não entrou')}</th>
+            <th className="pl-2 font-normal">{tr('Acerto')}</th>
+            <th className="pl-2 font-normal">{tr('R total')}</th>
+            <th className="pl-2 font-normal">{tr('R médio')}</th>
+            {net && <th className="pl-2 font-normal" title={tr('R médio depois de custos')}>{tr('Líq.')}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.level} className={cn('text-right', best === r && 'font-semibold')} data-testid={`bt-entry-${r.level}`}>
+              <td className="text-left">
+                {pctLabel(r.level)}
+                {Math.abs(r.level - base) < 1e-9 && <span className="ml-1 text-muted">{tr('(a tua)')}</span>}
+              </td>
+              <td>{r.rr === null ? '—' : `1:${r.rr.toFixed(2).replace('.', ',')}`}</td>
+              <td className="text-muted">{r.missed}</td>
+              <td>{r.hitRate === null ? '—' : `${Math.round(r.hitRate * 100)}%`}</td>
+              <td className={r.totalR > 0 ? 'text-up' : r.totalR < 0 ? 'text-down' : undefined}>{r.trades ? `${signed(r.totalR, 1)}R` : '—'}</td>
+              <td className={r.avgR === null ? undefined : r.avgR > 0 ? 'text-up' : 'text-down'}>{r.avgR === null ? '—' : `${signed(r.avgR)}R`}</td>
+              {net && <td className={r.netAvgR === null ? undefined : r.netAvgR > 0 ? 'text-up' : 'text-down'}>{r.netAvgR === null ? '—' : `${signed(r.netAvgR)}R`}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-1 text-[10px] leading-snug text-faint">
+        {tr('0% é o extremo do movimento e 100% a origem (onde está o stop): 50% é o centro, 90% está quase no stop. O stop e o alvo ficam nos mesmos preços; por isso entrar mais fundo dá mais RR, mas há mais caixas em que o preço não chega lá (não entrou). A entrada é uma ordem limite dentro da margem da caixa.')}
+      </p>
+    </div>
   );
 }
 
@@ -501,6 +558,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const drawings = useDrawings((s) => s.bySymbol[symbolId] ?? EMPTY);
   const [open, setOpen] = useState(false);
   const [be, setBe] = useState<{ at: number; withCost: boolean }>({ at: 0, withCost: true });
+  const [entryBase, setEntryBase] = useState(0.5);
   const [view, setView] = useState<'whatif' | 'sessions' | 'consistency' | 'halves' | 'rules' | 'prop' | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const chipPos = useSettings((s) => s.backtestChipPos);
@@ -526,6 +584,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
   const costFn = useMemo(() => (cost && sym ? (entry: number) => costInPrice(cost, sym, entry) : undefined), [cost, sym]);
   const stats: BtStats = useMemo(() => computeBacktest(drawings, ctrl.bars, { cost: costFn }), [drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (open && view === 'whatif' ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR, { cost: costFn }) : null), [open, view, drawings, ctrl, key, costFn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const entryRows = useMemo(() => (open && view === 'whatif' ? whatIfEntry(drawings, ctrl.bars, ENTRY_LEVELS, entryBase, { cost: costFn }) : null), [open, view, drawings, ctrl, key, costFn, entryBase]); // eslint-disable-line react-hooks/exhaustive-deps
   const beRows = useMemo(() => (open && view === 'whatif' && be.at > 0 ? whatIfRR(drawings, ctrl.bars, WHAT_IF_RR, { cost: costFn, be: { atR: be.at, withCost: be.withCost } }) : null), [open, view, drawings, ctrl, key, costFn, be]); // eslint-disable-line react-hooks/exhaustive-deps
   const confidence = useMemo(() => (open ? sampleConfidence(stats.trades) : null), [open, stats]);
   const ruleJ = useMemo(() => (open && view === 'rules' ? ruleJournal(stats.trades, checklist) : null), [open, view, stats, checklist]);
@@ -672,6 +731,7 @@ export function BacktestChip({ symbolId, ctrl }: { symbolId: string; ctrl: Chart
             </div>
           )}
           {rows && <WhatIf rows={rows} net={stats.avgCostR > 0} beAt={be.at} beCost={be.withCost} beRows={beRows} onBe={(at, withCost) => setBe({ at, withCost })} />}
+          {entryRows && <EntryWhatIf rows={entryRows} base={entryBase} onBase={setEntryBase} net={stats.avgCostR > 0} />}
           {halves && <HalvesView h={halves} />}
           {ruleJ && tagsJ && <RulesView j={ruleJ} tags={tagsJ} labelOf={(id) => tr(checklist.find((c) => c.id === id)?.label ?? id)} />}
           {open && view === 'prop' && <PropView trades={stats.trades} />}
