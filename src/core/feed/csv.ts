@@ -1,7 +1,7 @@
 import type { Bar, AssetClass, SymbolInfo } from '../types';
 import { alignTime, parseTf, type Timeframe } from '../timeframes';
 import { lowerBound } from '../bars';
-import { registerSymbol } from '../symbols';
+import { registerSymbol, resolveSymbol } from '../symbols';
 import { packBars, unpackBars } from './barCache';
 import type { FetchArgs, Provider } from './provider';
 
@@ -72,6 +72,39 @@ let ready: Promise<void> | null = null;
 
 export const CSV_PREFIX = 'CSV:';
 
+/**
+ * Os dados do símbolo (casas decimais, tipo de ativo…) ficam também no localStorage, que se lê de forma síncrona: o gráfico
+ * arranca antes de o IndexedDB acabar de ler séries grandes e, sem isto, apanhava o símbolo "em branco" (2 casas, pip errado).
+ */
+const META_KEY = 'rx-csv-meta';
+const infos = new Map<string, SymbolInfo>();
+
+/** Regista o símbolo; se já existir um objeto (ex.: o gráfico já o resolveu), atualiza-o no próprio objeto. */
+function applyInfo(info: SymbolInfo) {
+  infos.set(info.ticker, info);
+  Object.assign(resolveSymbol(info.id), info);
+  registerSymbol(info);
+}
+
+function saveMeta() {
+  try {
+    localStorage.setItem(META_KEY, JSON.stringify([...infos.values()]));
+  } catch {
+    /* sem armazenamento: fica só o IndexedDB */
+  }
+}
+
+function loadMeta() {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(META_KEY);
+    if (!raw) return;
+    for (const i of JSON.parse(raw) as SymbolInfo[]) if (i && typeof i.id === 'string' && i.provider === 'csv') applyInfo(i);
+  } catch {
+    /* lixo: ignora */
+  }
+}
+loadMeta();
+
 /** Carrega do dispositivo as séries importadas e regista os símbolos. Chama-se uma vez no arranque. */
 export function initCsv(): Promise<void> {
   if (!ready) {
@@ -80,8 +113,9 @@ export function initCsv(): Promise<void> {
         const recs = (await db()?.list()) ?? [];
         for (const r of recs) {
           series.set(r.ticker, { bars: unpackBars(new Float64Array(r.bars)), tf: parseTf(r.tf) });
-          registerSymbol(r.info, true);
+          applyInfo(r.info);
         }
+        saveMeta();
       } catch {
         /* sem armazenamento: não há séries importadas */
       }
@@ -93,6 +127,7 @@ export function initCsv(): Promise<void> {
 /** Só para testes. */
 export function resetCsv() {
   series.clear();
+  infos.clear();
   ready = null;
 }
 
@@ -177,7 +212,8 @@ export async function addCsvSeries(a: AddCsvArgs): Promise<{ info: SymbolInfo; m
   const rec: CsvRecord = { ticker, info, tf: a.tf, bars: packBars(bars), savedAt: Date.now() };
   await db()?.put(rec);
   series.set(ticker, { bars, tf });
-  registerSymbol(info, true);
+  applyInfo(info);
+  saveMeta();
   forgetFeed(info.id);
   return { info, merged };
 }
@@ -186,6 +222,8 @@ export async function removeCsvSeries(ticker: string): Promise<void> {
   await initCsv();
   await db()?.remove(ticker);
   series.delete(ticker);
+  infos.delete(ticker);
+  saveMeta();
   forgetFeed(CSV_PREFIX + ticker);
 }
 

@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { combineParsed, inferTf, parseBarsCsv, parseStamp } from '@/core/csvImport';
 import { addCsvSeries, csvDb, csvProvider, initCsv, listCsv, mergeSeries, removeCsvSeries, resetCsv, type CsvRecord } from '@/core/feed/csv';
 import { DataFeed } from '@/core/feed/datafeed';
 import { resolveSymbol } from '@/core/symbols';
+import type { SymbolInfo } from '@/core/types';
 import { PROVIDERS } from '@/core/feed/datafeed';
 
 const D = (s: string) => Date.parse(s) / 1000;
@@ -188,5 +189,37 @@ describe('importar CSV: séries guardadas e feed', () => {
     expect(feed.supports(info, '3m')).toBe(true);
     expect(feed.supports(info, '15m')).toBe(true);
     expect(feed.supports(info, '5m')).toBe(false);
+  });
+});
+
+describe('importar CSV: o símbolo certo desde o arranque (casas decimais e pip)', () => {
+  const info: SymbolInfo = { id: 'CSV:GBPUSD-X', provider: 'csv', ticker: 'GBPUSD-X', name: 'GBPUSD-X', description: 'GBPUSD-X (CSV 1m)', assetClass: 'forex', precision: 5, contractSize: 100000, exchange: 'CSV' };
+
+  it('o gráfico que resolveu o símbolo antes de o IndexedDB acabar fica com os dados certos (mesmo objeto)', async () => {
+    vi.resetModules();
+    const sym = await import('@/core/symbols');
+    const csv = await import('@/core/feed/csv');
+    const early = sym.resolveSymbol('CSV:GBPUSD-X'); // o que o gráfico tem se arrancar cedo
+    expect(sym.pipSize(early)).toBe(0.01); // sem dados: 2 casas, pip errado
+    csv.csvDb.current = { list: async () => [{ ticker: 'GBPUSD-X', info, tf: '1m', bars: new Float64Array(), savedAt: 0 }], put: async () => {}, remove: async () => {} };
+    await csv.initCsv();
+    expect(sym.resolveSymbol('CSV:GBPUSD-X')).toBe(early);
+    expect(early.precision).toBe(5);
+    expect(sym.pipSize(early)).toBe(0.0001);
+  });
+
+  it('com os dados já guardados no navegador o símbolo está certo logo ao arrancar, sem esperar pelo IndexedDB', async () => {
+    vi.resetModules();
+    const store = new Map<string, string>([['rx-csv-meta', JSON.stringify([info])]]);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    try {
+      const sym = await import('@/core/symbols');
+      await import('@/core/feed/csv');
+      const early = sym.resolveSymbol('CSV:GBPUSD-X');
+      expect(early.precision).toBe(5);
+      expect(sym.pipSize(early)).toBe(0.0001);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
