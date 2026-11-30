@@ -1085,6 +1085,19 @@ export class ChartController {
     void this.loadMore();
   };
 
+  private moreFails = 0;
+  private moreTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Depois de carregar (ou falhar), se a vista ainda está colada à esquerda, pede mais: sem isto parava até mexer no gráfico. */
+  private recheckEdge(delay: number) {
+    if (this.moreTimer) clearTimeout(this.moreTimer);
+    this.moreTimer = setTimeout(() => {
+      this.moreTimer = null;
+      if (this.destroyed) return;
+      this.onRange(this.chart.timeScale().getVisibleLogicalRange());
+    }, delay);
+  }
+
   private async loadMore() {
     const sym = this.symbol!;
     const tf = this.tf;
@@ -1097,7 +1110,12 @@ export class ChartController {
       if (gen !== this.gen || this.destroyed || this.symbol?.id !== sym.id || this.tf !== tf) return;
       this.startReached = res.startReached || res.bars.length === 0;
       const older = res.bars.filter((b) => b.time < first);
-      if (!older.length) return;
+      if (!older.length) {
+        // nada de novo: duas tentativas seguidas assim e damos o início por atingido (evita pedir para sempre)
+        if (++this.moreFails >= 3) this.startReached = true;
+        return;
+      }
+      this.moreFails = 0;
       const ts = this.chart.timeScale();
       const range = ts.getVisibleLogicalRange();
       if (this.cursor !== null) {
@@ -1106,10 +1124,15 @@ export class ChartController {
       } else this.setBars(mergeBars(older, this.bars), false);
       if (range) ts.setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length });
     } catch {
-      /* tenta outra vez no próximo scroll */
+      // falha de rede: tenta outra vez sozinho (1,5 s, 3 s, 6 s…) em vez de ficar parado
+      this.moreFails = Math.min(this.moreFails + 1, 6);
+      this.loadingMore = false;
+      this.recheckEdge(750 * 2 ** this.moreFails);
+      return;
     } finally {
       this.loadingMore = false;
     }
+    this.recheckEdge(this.moreFails ? 750 * 2 ** this.moreFails : 0);
   }
 
   // ------------------------------------------------------------------ replay
@@ -1954,6 +1977,7 @@ export class ChartController {
     if (this.historyTimer) clearTimeout(this.historyTimer);
     this.historyTimer = null;
     this.destroyed = true;
+    if (this.moreTimer) clearTimeout(this.moreTimer);
     this.gen++;
     this.stopLive();
     if (this.rafLegend) cancelAnimationFrame(this.rafLegend);
