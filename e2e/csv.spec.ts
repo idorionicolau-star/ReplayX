@@ -87,3 +87,24 @@ test('importar CSV: ficheiro sem velas mostra erro e apagar pede confirmação',
   await row.getByRole('button', { name: 'Apagar' }).click();
   await expect(row).toHaveCount(0);
 });
+
+test('importar CSV: vários ficheiros de uma vez juntam-se num só símbolo', async ({ page }) => {
+  await enterAsGuest(page);
+  await page.click('[data-testid=symbol-button]');
+  await page.getByRole('button', { name: 'Importados' }).click();
+  await page.getByTestId('csv-open').click();
+  const all = mt5Csv().split('\n');
+  const head = all[0];
+  const rows = all.slice(1);
+  const half = Math.floor(rows.length / 2);
+  const f = (name: string, r: string[]) => ({ name, mimeType: 'text/csv', buffer: Buffer.from([head, ...r].join('\n')) });
+  // fora de ordem e com 100 linhas em comum
+  await page.getByTestId('csv-file').setInputFiles([f('b.csv', rows.slice(half - 100)), f('a.csv', rows.slice(0, half))]);
+  await expect(page.getByTestId('csv-summary')).toContainText('3600 velas');
+  await expect(page.getByTestId('csv-preview')).toContainText('100 velas apareciam em mais de um ficheiro');
+  await page.getByTestId('csv-name').fill('JUNTO');
+  await page.getByTestId('csv-save').click();
+  await waitBars(page, 100);
+  const n = await page.evaluate(() => (window as unknown as { __rxCharts: Map<string, { bars: unknown[]; symbol: { id: string } }> }).__rxCharts.values().next().value!.bars.length);
+  expect(n).toBe(240);
+});
