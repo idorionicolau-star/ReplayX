@@ -50,12 +50,13 @@ function Curve({ curve }: { curve: number[] }) {
  */
 function EntryWhatIf({ rows, base, onBase, net }: { rows: EntryRow[]; base: number; onBase: (v: number) => void; net: boolean }) {
   const best = rows.reduce<EntryRow | null>((b, r) => (r.trades && (!b || (net ? r.netTotalR > b.netTotalR : r.totalR > b.totalR)) ? r : b), null);
+  const tone = (v: number | null) => (v === null ? undefined : v > 0 ? 'text-up' : v < 0 ? 'text-down' : undefined);
   return (
-    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-entry">
-      <div className="mb-1 text-[11px] font-semibold">{tr('E se a entrada fosse noutro ponto?')}</div>
-      <div className="mb-1 flex items-center gap-1.5 text-[11px]">
+    <div className="mt-3 rounded-md border border-line p-3" data-testid="bt-entry">
+      <div className="mb-3 text-[12px] font-semibold">{tr('E se a entrada fosse noutro ponto?')}</div>
+      <div className="mb-3 flex items-center gap-2 text-[12px]">
         <span className="text-muted">{tr('A tua entrada está a')}</span>
-        <select value={base} onChange={(e) => onBase(Number(e.target.value))} className="h-6 rounded border border-line bg-transparent px-1" aria-label={tr('A tua entrada está a')} data-testid="bt-entry-base">
+        <select value={base} onChange={(e) => onBase(Number(e.target.value))} className="h-7 rounded border border-line bg-transparent px-1.5" aria-label={tr('A tua entrada está a')} data-testid="bt-entry-base">
           {BASE_LEVELS.map((l) => (
             <option key={l} value={l}>
               {pctLabel(l)}
@@ -63,36 +64,45 @@ function EntryWhatIf({ rows, base, onBase, net }: { rows: EntryRow[]; base: numb
           ))}
         </select>
       </div>
-      <table className="w-full text-[11px] tnum">
-        <thead className="text-muted">
+      <div className="overflow-x-auto">
+      <table className="w-full border-separate border-spacing-0 text-[11px] tnum">
+        <thead className="text-[11px] text-muted">
           <tr className="text-right">
-            <th className="text-left font-normal">{tr('Entrada')}</th>
-            <th className="pl-2 font-normal" title={tr('Alvo ÷ risco médio com esta entrada')}>RR</th>
-            <th className="pl-2 font-normal" title={tr('Caixas em que o preço foi ao alvo ou ao stop sem chegar a esta entrada')}>{tr('Não entrou')}</th>
-            <th className="pl-2 font-normal">{tr('Acerto')}</th>
-            <th className="pl-2 font-normal">{tr('R total')}</th>
-            <th className="pl-2 font-normal">{tr('R médio')}</th>
-            {net && <th className="pl-2 font-normal" title={tr('R médio depois de custos')}>{tr('Líq.')}</th>}
+            <th className="border-b border-line pr-1.5 pb-2 text-left font-normal whitespace-nowrap">{tr('Entrada')}</th>
+            <th className="border-b border-line px-1.5 pb-2 font-normal whitespace-nowrap" title={tr('Alvo ÷ risco médio com esta entrada')}>
+              RR
+            </th>
+            <th className="border-b border-line px-1.5 pb-2 font-normal whitespace-nowrap">{tr('Acerto')}</th>
+            <th className="border-b border-line px-1.5 pb-2 font-normal whitespace-nowrap">{tr('R total')}</th>
+            <th className="border-b border-line pb-2 pl-1.5 font-normal whitespace-nowrap" title={net ? tr('R médio depois de custos') : tr('R médio')}>
+              {net ? tr('Líq.') : tr('R méd.')}
+            </th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
-            <tr key={r.level} className={cn('text-right', best === r && 'font-semibold')} data-testid={`bt-entry-${r.level}`}>
-              <td className="text-left">
-                {pctLabel(r.level)}
-                {Math.abs(r.level - base) < 1e-9 && <span className="ml-1 text-muted">{tr('(a tua)')}</span>}
-              </td>
-              <td>{r.rr === null ? '—' : `1:${r.rr.toFixed(2).replace('.', ',')}`}</td>
-              <td className="text-muted">{r.missed}</td>
-              <td>{r.hitRate === null ? '—' : `${Math.round(r.hitRate * 100)}%`}</td>
-              <td className={r.totalR > 0 ? 'text-up' : r.totalR < 0 ? 'text-down' : undefined}>{r.trades ? `${signed(r.totalR, 1)}R` : '—'}</td>
-              <td className={r.avgR === null ? undefined : r.avgR > 0 ? 'text-up' : 'text-down'}>{r.avgR === null ? '—' : `${signed(r.avgR)}R`}</td>
-              {net && <td className={r.netAvgR === null ? undefined : r.netAvgR > 0 ? 'text-up' : 'text-down'}>{r.netAvgR === null ? '—' : `${signed(r.netAvgR)}R`}</td>}
-            </tr>
-          ))}
+          {rows.map((r) => {
+            const mine = Math.abs(r.level - base) < 1e-9;
+            const per = net ? r.netAvgR : r.avgR;
+            return (
+              <tr key={r.level} className={cn('text-right', best === r && 'bg-hover font-semibold')} data-testid={`bt-entry-${r.level}`}>
+                <td className="rounded-l py-2 pr-1.5 pl-1.5 text-left align-top">
+                  <div className="whitespace-nowrap">
+                    {pctLabel(r.level)}
+                    {mine && <span className="ml-1 text-[10px] font-normal text-muted">{tr('(a tua)')}</span>}
+                  </div>
+                  <div className="mt-0.5 text-[10px] leading-tight font-normal whitespace-nowrap text-muted">{tr('{0} sem entrada', r.missed)}</div>
+                </td>
+                <td className="px-1.5 py-2 align-top">{r.rr === null ? '—' : `1:${r.rr.toFixed(2).replace('.', ',')}`}</td>
+                <td className="px-1.5 py-2 align-top">{r.hitRate === null ? '—' : `${Math.round(r.hitRate * 100)}%`}</td>
+                <td className={cn('px-1.5 py-2 align-top', tone(r.totalR))}>{r.trades ? `${signed(r.totalR, 1)}R` : '—'}</td>
+                <td className={cn('rounded-r py-2 pr-1.5 pl-1.5 align-top', tone(per))}>{per === null ? '—' : `${signed(per)}R`}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
-      <p className="mt-1 text-[10px] leading-snug text-faint">
+      </div>
+      <p className="mt-3 text-[11px] leading-relaxed text-faint">
         {tr('0% é o extremo do movimento e 100% a origem (onde está o stop): 50% é o centro, 90% está quase no stop. O stop e o alvo ficam nos mesmos preços; por isso entrar mais fundo dá mais RR, mas há mais caixas em que o preço não chega lá (não entrou). A entrada é uma ordem limite dentro da margem da caixa.')}
       </p>
     </div>
@@ -108,9 +118,9 @@ function WhatIf({ rows, net, beAt, beCost, beRows, onBe }: { rows: WhatIfRow[]; 
   const n = rows[0]?.trades ?? 0;
   const open = Math.max(...rows.map((r) => r.open));
   return (
-    <div className="mt-2 rounded-md border border-line p-2" data-testid="bt-whatif">
-      <div className="mb-1 text-[11px] font-semibold">{tr('E se o alvo fosse…?')}</div>
-      <table className="w-full text-[11px] tnum">
+    <div className="mt-3 rounded-md border border-line p-3" data-testid="bt-whatif">
+      <div className="mb-2 text-[12px] font-semibold">{tr('E se o alvo fosse…?')}</div>
+      <table className="w-full text-[11px] tnum [&_td]:py-1 [&_th]:pb-1.5">
         <thead className="text-muted">
           <tr className="text-right">
             <th className="text-left font-normal">{tr('Alvo')}</th>

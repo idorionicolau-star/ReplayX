@@ -63,4 +63,6 @@ export const EN_6: Record<string, string> = {
   'A sincronizar com a conta…': 'Syncing with your account…',
   '"{0}" é grande demais para a nuvem. Importe um intervalo maior (M5 ou M15) ou menos anos.': '"{0}" is too big for the cloud. Import a larger interval (M5 or M15) or fewer years.',
   'A cópia da nuvem de "{0}" está incompleta.': 'The cloud copy of "{0}" is incomplete.',
+  'Por trade': 'Per trade',
+  '{0} sem entrada': '{0} not filled',
 };
