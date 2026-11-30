@@ -47,4 +47,12 @@ export const EN_6: Record<string, string> = {
   'A ler o ficheiro {0} de {1}…': 'Reading file {0} of {1}…',
   'A abrir o ficheiro {0} de {1}…': 'Opening file {0} of {1}…',
   '{0} ficheiros': '{0} files',
+  'E se a entrada fosse noutro ponto?': 'What if the entry were at another point?',
+  'A tua entrada está a': 'Your entry is at',
+  'Entrada': 'Entry',
+  'Alvo ÷ risco médio com esta entrada': 'Average target ÷ risk with this entry',
+  'Não entrou': 'Not filled',
+  'Caixas em que o preço foi ao alvo ou ao stop sem chegar a esta entrada': 'Boxes where price went to the target or stop without reaching this entry',
+  '(a tua)': '(yours)',
+  '0% é o extremo do movimento e 100% a origem (onde está o stop): 50% é o centro, 90% está quase no stop. O stop e o alvo ficam nos mesmos preços; por isso entrar mais fundo dá mais RR, mas há mais caixas em que o preço não chega lá (não entrou). A entrada é uma ordem limite dentro da margem da caixa.': '0% is the extreme of the move and 100% the origin (where the stop is): 50% is the middle, 90% is almost at the stop. Stop and target stay at the same prices, so a deeper entry gives more RR, but in more boxes price never gets there (not filled). The entry is a limit order within the box margin.',
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeBacktest, ruleConsistency, sessionJournal, whatIfRR, type BtTrade } from '@/core/backtest';
+import { computeBacktest, ruleConsistency, sessionJournal, whatIfEntry, whatIfRR, type BtTrade } from '@/core/backtest';
 import { sessionOf } from '@/core/sessions';
 import type { Bar } from '@/core/types';
 import type { Drawing } from '@/chart/drawings/types';
@@ -245,3 +245,47 @@ describe('breakeven na tabela de alvos', () => {
   });
 });
 
+
+describe('e se a entrada fosse noutro ponto do recuo', () => {
+  // longa: origem (stop) 100, extremo 120, entrada de base a 50% = 110 e alvo no extremo (1:1)
+  const bars = [
+    bar(1, 108, 112), bar(2, 112, 121), // A: entra (a 110 e a 108) e vai ao alvo
+    bar(3, 109, 111), bar(4, 99, 110), // B: entra e vai ao stop
+    bar(5, 108, 112), bar(6, 99, 110), // C: curta, origem 120, extremo 100, entrada 110
+  ];
+  const drawings = [box('A', 'long', 1, 2, 110, 100, 120), box('B', 'long', 3, 4, 110, 100, 120), box('C', 'short', 5, 6, 110, 120, 100)];
+  const at = (rows: ReturnType<typeof whatIfEntry>, level: number) => rows.find((r) => r.level === level)!;
+
+  it('o nível de base reproduz as caixas e os outros níveis mudam o RR, o acerto e as que não entram', () => {
+    const rows = whatIfEntry(drawings, bars, [0.3, 0.5, 0.6, 0.8], 0.5);
+    const base = at(rows, 0.5);
+    expect(base).toMatchObject({ trades: 3, wins: 2, missed: 0 });
+    expect(base.rr).toBeCloseTo(1, 9);
+    expect(base.totalR).toBeCloseTo(1, 9); // +1 −1 +1
+    // 60%: entrada a 108 (longa) e 112 (curta): RR 12/8 = 1,5 → +1,5 −1 +1,5
+    const r60 = at(rows, 0.6);
+    expect(r60.rr).toBeCloseTo(1.5, 9);
+    expect(r60.totalR).toBeCloseTo(2, 9);
+    // 80%: a longa A foi ao alvo sem chegar a 104: não entrou; B e C entram (B perde, C: entrada 116 nunca tocada → não entrou)
+    const r80 = at(rows, 0.8);
+    expect(r80.missed).toBe(2);
+    expect(r80.trades).toBe(1);
+    expect(r80.totalR).toBeCloseTo(-1, 9);
+    // 30%: entrada a 114: só A toca (na vela do alvo); B vai ao stop sem lá chegar; C: entrada 106 só é tocada na vela do alvo
+    const r30 = at(rows, 0.3);
+    expect(r30.missed).toBe(1);
+    expect(r30.trades).toBe(2);
+    expect(r30.wins).toBe(2);
+  });
+
+  it('o custo em R depende do risco de cada nível e a base fixa o extremo', () => {
+    const cost = () => 1; // 1 ponto de preço por trade
+    const rows = whatIfEntry(drawings, bars, [0.5, 0.6], 0.5, { cost });
+    // 50%: risco 10 → 0,1R por trade; 60%: risco 8 (longas) → 0,125R
+    expect(at(rows, 0.5).netTotalR).toBeCloseTo(1 - 0.3, 9);
+    expect(at(rows, 0.6).netTotalR).toBeCloseTo(2 - 3 * 0.125 - 0, 9);
+    // base a 40%: o extremo passa a (110 − 0,4·100)/0,6 ≈ 116,67 e o alvo (120) fica além do extremo: o RR sobe
+    const alt = whatIfEntry(drawings, bars, [0.4], 0.4);
+    expect(at(alt, 0.4).rr).toBeCloseTo(1.0, 9);
+  });
+});
