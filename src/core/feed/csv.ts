@@ -66,6 +66,8 @@ function db(): CsvDb | null {
 interface Series {
   bars: Bar[];
   tf: Timeframe;
+  /** Quando foi alterada neste dispositivo (ou, se veio da nuvem, quando a nuvem a guardou). */
+  savedAt: number;
 }
 const series = new Map<string, Series>();
 let ready: Promise<void> | null = null;
@@ -112,7 +114,7 @@ export function initCsv(): Promise<void> {
       try {
         const recs = (await db()?.list()) ?? [];
         for (const r of recs) {
-          series.set(r.ticker, { bars: unpackBars(new Float64Array(r.bars)), tf: parseTf(r.tf) });
+          series.set(r.ticker, { bars: unpackBars(new Float64Array(r.bars)), tf: parseTf(r.tf), savedAt: r.savedAt });
           applyInfo(r.info);
         }
         saveMeta();
@@ -149,6 +151,9 @@ export interface CsvMeta {
   from: number;
   to: number;
   assetClass: AssetClass;
+  savedAt: number;
+  sync: boolean;
+  syncedAt?: number;
 }
 
 export function listCsv(): CsvMeta[] {
@@ -163,11 +168,56 @@ export function listCsv(): CsvMeta[] {
       from: s.bars[0]?.time ?? 0,
       to: s.bars[s.bars.length - 1]?.time ?? 0,
       assetClass: info.assetClass,
+      savedAt: s.savedAt,
+      ...syncFlag(ticker),
     };
   });
 }
 
 const CONTRACT: Partial<Record<AssetClass, number>> = { forex: 100000, commodities: 100 };
+
+/**
+ * Sincronização com a conta: o interruptor por série e a marca do que já está igual na nuvem. Pequeno, por isso vai
+ * no localStorage (não obriga a reescrever dezenas de MB no IndexedDB para mudar um interruptor).
+ */
+export interface SyncFlag {
+  sync: boolean;
+  /** `savedAt` da cópia da nuvem com que este dispositivo ficou igual. */
+  syncedAt?: number;
+}
+const SYNC_KEY = 'rx-csv-sync';
+let flags: Record<string, SyncFlag> = {};
+try {
+  if (typeof localStorage !== 'undefined') flags = JSON.parse(localStorage.getItem(SYNC_KEY) ?? '{}') as Record<string, SyncFlag>;
+} catch {
+  flags = {};
+}
+function saveFlags() {
+  try {
+    localStorage.setItem(SYNC_KEY, JSON.stringify(flags));
+  } catch {
+    /* sem armazenamento */
+  }
+}
+export const syncFlag = (ticker: string): SyncFlag => flags[ticker] ?? { sync: false };
+export function setCsvSync(ticker: string, on: boolean) {
+  flags[ticker] = { ...syncFlag(ticker), sync: on };
+  saveFlags();
+}
+export function markCsvSynced(ticker: string, remoteSavedAt: number) {
+  flags[ticker] = { ...syncFlag(ticker), syncedAt: remoteSavedAt };
+  saveFlags();
+}
+export function resetSyncFlags() {
+  flags = {};
+}
+
+/** O que a sincronização precisa de uma série: as velas, o intervalo, o símbolo e as datas. */
+export function getCsvSeries(ticker: string): { bars: Bar[]; tf: string; info: SymbolInfo; savedAt: number } | null {
+  const s = series.get(ticker);
+  if (!s) return null;
+  return { bars: s.bars, tf: `${s.tf.n}${s.tf.unit}`, info: resolveSymbol(CSV_PREFIX + ticker), savedAt: s.savedAt };
+}
 
 export interface AddCsvArgs {
   name: string;
@@ -187,13 +237,13 @@ export function mergeSeries(old: Bar[], add: Bar[]): Bar[] {
 }
 
 /** Guarda a série (juntando à existente, se o intervalo for o mesmo) e devolve o símbolo. */
-export async function addCsvSeries(a: AddCsvArgs): Promise<{ info: SymbolInfo; merged: boolean }> {
+export async function addCsvSeries(a: AddCsvArgs, opts: { replace?: boolean; savedAt?: number } = {}): Promise<{ info: SymbolInfo; merged: boolean }> {
   await initCsv();
   const ticker = csvTicker(a.name);
   if (!ticker) throw new Error('nome');
   const tf = parseTf(a.tf);
   const prev = series.get(ticker);
-  const merged = !!prev && prev.tf.n === tf.n && prev.tf.unit === tf.unit;
+  const merged = !opts.replace && !!prev && prev.tf.n === tf.n && prev.tf.unit === tf.unit;
   const bars = merged ? mergeSeries(prev!.bars, a.bars) : a.bars;
   const info: SymbolInfo = {
     id: CSV_PREFIX + ticker,
@@ -209,9 +259,10 @@ export async function addCsvSeries(a: AddCsvArgs): Promise<{ info: SymbolInfo; m
     hasVolume: a.hasVolume,
     exchange: 'CSV',
   };
-  const rec: CsvRecord = { ticker, info, tf: a.tf, bars: packBars(bars), savedAt: Date.now() };
+  const savedAt = opts.savedAt ?? Date.now();
+  const rec: CsvRecord = { ticker, info, tf: a.tf, bars: packBars(bars), savedAt };
   await db()?.put(rec);
-  series.set(ticker, { bars, tf });
+  series.set(ticker, { bars, tf, savedAt });
   applyInfo(info);
   saveMeta();
   forgetFeed(info.id);
@@ -223,6 +274,8 @@ export async function removeCsvSeries(ticker: string): Promise<void> {
   await db()?.remove(ticker);
   series.delete(ticker);
   infos.delete(ticker);
+  delete flags[ticker];
+  saveFlags();
   saveMeta();
   forgetFeed(CSV_PREFIX + ticker);
 }

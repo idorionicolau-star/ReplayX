@@ -29,6 +29,8 @@ test('importar CSV: lê o ficheiro do MT5, abre o símbolo, mantém-no depois de
   await page.getByTestId('csv-name').fill('GBPUSD-ALPHA');
   await page.getByTestId('csv-offset').selectOption({ label: 'UTC+2 (servidor MT5 no inverno)' });
   await expect(page.getByTestId('csv-summary')).toContainText('2024-03-04 → 2024-03-08');
+  // convidado: a sincronização com a conta fica desligada e explicada
+  await expect(page.getByTestId('csv-cloud')).toBeDisabled();
   await page.getByTestId('csv-save').click();
 
   await waitBars(page, 100);

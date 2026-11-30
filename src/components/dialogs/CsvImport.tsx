@@ -4,11 +4,13 @@ import { createPortal } from 'react-dom';
 import { FileUp, Trash2, X } from 'lucide-react';
 import { useUi } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
-import { addCsvSeries, csvTicker, initCsv, listCsv, removeCsvSeries, type CsvMeta } from '@/core/feed/csv';
+import { addCsvSeries, csvTicker, initCsv, listCsv, removeCsvSeries, setCsvSync, syncFlag, type CsvMeta } from '@/core/feed/csv';
 import { combineParsed, CSV_TFS, parseBarsCsv, type CsvParseResult } from '@/core/csvImport';
 import type { AssetClass } from '@/core/types';
 import { Spinner } from '@/components/ui/Spinner';
 import { toast } from '@/components/ui/Toast';
+import { useAuth } from '@/lib/auth';
+import { removeFromCloud, syncCsvNow, useCsvSync } from '@/lib/csvCloud';
 import { cn } from '@/components/ui/cn';
 import { tr } from '@/i18n';
 
@@ -58,6 +60,10 @@ function CsvImportDialog() {
   const [doneKey, setDoneKey] = useState('');
   const [fileId, setFileId] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [cloud, setCloud] = useState(false);
+  const user = useAuth((s) => s.user);
+  const canCloud = !!user && !user.guest;
+  const cloudStatus = useCsvSync();
   const [mine, setMine] = useState<CsvMeta[]>([]);
   const [sure, setSure] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -126,6 +132,10 @@ function CsvImportDialog() {
     setSaving(true);
     try {
       const { info, merged } = await addCsvSeries({ name: ticker, assetClass: cls, tf: effTf, bars: res.bars, precision: res.precision, hasVolume: res.hasVolume });
+      if (canCloud) {
+        if (cloud) setCsvSync(info.ticker, true);
+        if (cloud || syncFlag(info.ticker).sync) void syncCsvNow();
+      }
       toast(merged ? tr('{0}: velas juntadas às que já tinha.', info.name) : tr('{0} importado: {1} velas.', info.name, res.bars.length.toLocaleString('pt-PT')), { kind: 'success' });
       useWorkspace.getState().setSymbol(info.id, useUi.getState().symbolSearch.chart);
       close();
@@ -140,9 +150,17 @@ function CsvImportDialog() {
       setSure(m.ticker);
       return;
     }
+    // se estava na nuvem, apaga-se de lá também (antes de perder o interruptor)
+    if (m.sync) await removeFromCloud(m.ticker).catch(() => toast(tr('Não consegui apagar da nuvem: apague-a depois, ligado à internet.'), { kind: 'error' }));
     await removeCsvSeries(m.ticker);
     setSure(null);
     refresh();
+  };
+
+  const toggleSync = (m: CsvMeta, on: boolean) => {
+    setCsvSync(m.ticker, on);
+    refresh();
+    if (on) void syncCsvNow().then(refresh);
   };
 
   const field = 'h-8 rounded-md border border-line bg-bg px-2 text-[13px] outline-none focus:border-accent';
@@ -231,6 +249,10 @@ function CsvImportDialog() {
               <p className="text-[12px] text-muted">
                 {tr('A hora do MT5 é a do servidor da corretora, não a sua. Se as sessões (Londres, Nova Iorque) ficarem desencontradas, volte a importar com outro fuso. Importe o intervalo mais fino que tiver (M1): os maiores montam-se a partir dele.')}
               </p>
+              <label className={cn('flex items-center gap-2 text-[12px]', !canCloud && 'opacity-50')} title={canCloud ? undefined : tr('Entre na sua conta para sincronizar.')}>
+                <input type="checkbox" checked={cloud && canCloud} disabled={!canCloud} onChange={(e) => setCloud(e.target.checked)} data-testid="csv-cloud" />
+                {tr('Sincronizar com a minha conta (para abrir no telemóvel)')}
+              </label>
               <button type="button" disabled={!canSave} onClick={() => void save()} className={cn('h-9 rounded-md px-4 text-[13px] font-semibold text-white', canSave ? 'bg-accent hover:brightness-110' : 'bg-accent/40')} data-testid="csv-save">
                 {saving ? tr('A guardar…') : tr('Importar e abrir')}
               </button>
@@ -240,6 +262,12 @@ function CsvImportDialog() {
           {mine.length > 0 && (
             <div className="border-t border-line pt-3">
               <div className="mb-2 text-[11px] font-semibold tracking-wide text-muted uppercase">{tr('Já importados')}</div>
+              {cloudStatus.state === 'error' && cloudStatus.message && (
+                <div className="mb-2 text-[12px] text-warn" data-testid="csv-cloud-error">
+                  {cloudStatus.message}
+                </div>
+              )}
+              {cloudStatus.state === 'syncing' && <div className="mb-2 text-[12px] text-muted">{tr('A sincronizar com a conta…')}</div>}
               {mine.map((m) => (
                 <div key={m.id} className="flex h-9 items-center gap-3" data-testid={`csv-row-${m.ticker}`}>
                   <button
@@ -252,6 +280,10 @@ function CsvImportDialog() {
                   >
                     <b>{m.name}</b> <span className="text-muted">{m.tf} · {m.count.toLocaleString('pt-PT')} · {day(m.from)} → {day(m.to)}</span>
                   </button>
+                  <label className={cn('flex shrink-0 items-center gap-1 text-[11px]', !canCloud && 'opacity-50')} title={canCloud ? tr('Guarda uma cópia comprimida na sua conta, só sua') : tr('Entre na sua conta para sincronizar.')}>
+                    <input type="checkbox" checked={m.sync} disabled={!canCloud} onChange={(e) => toggleSync(m, e.target.checked)} data-testid={`csv-sync-${m.ticker}`} />
+                    {tr('Sincronizar')}
+                  </label>
                   <button type="button" onClick={() => void del(m)} className={cn('flex items-center gap-1 rounded px-2 py-1 text-[12px]', sure === m.ticker ? 'bg-down text-white' : 'text-muted hover:bg-hover hover:text-text')} aria-label={tr('Apagar')}>
                     <Trash2 size={14} />
                     {sure === m.ticker ? tr('Confirmar') : ''}
