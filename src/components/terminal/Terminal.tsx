@@ -30,6 +30,7 @@ import { useAlertMonitor } from './useAlertMonitor';
 import { ReplayBar } from '@/components/replay/ReplayBar';
 import { MobileStrip } from './MobileStrip';
 import { SymbolSearch } from '@/components/dialogs/SymbolSearch';
+import { CsvImport } from '@/components/dialogs/CsvImport';
 import { IndicatorsDialog } from '@/components/dialogs/IndicatorsDialog';
 import { IndicatorSettings } from '@/components/dialogs/IndicatorSettings';
 import { DrawingSettings } from '@/components/dialogs/DrawingSettings';
@@ -244,6 +245,7 @@ export function Terminal() {
       {!compact && <MobileNav />}
       <CompactMenu />
       <SymbolSearch />
+      <CsvImport />
       <IndicatorsDialog />
       <IndicatorSettings />
       <DrawingSettings />

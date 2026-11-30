@@ -17,6 +17,7 @@ export const PROVIDER_LABEL: Record<ProviderId, string> = {
   binance: 'BINANCE',
   yahoo: 'YAHOO',
   demo: 'DEMO',
+  csv: 'CSV',
 };
 
 function deriv(
@@ -300,14 +301,14 @@ export function resolveSymbol(id: string): SymbolInfo {
   const prefix = (idx > 0 ? id.slice(0, idx) : 'BINANCE').toUpperCase();
   const ticker = idx > 0 ? id.slice(idx + 1) : id;
   const provider: ProviderId =
-    prefix === 'DERIV' ? 'deriv' : prefix === 'YAHOO' ? 'yahoo' : prefix === 'DEMO' ? 'demo' : 'binance';
+    prefix === 'DERIV' ? 'deriv' : prefix === 'YAHOO' ? 'yahoo' : prefix === 'DEMO' ? 'demo' : prefix === 'CSV' ? 'csv' : 'binance';
   const info: SymbolInfo = {
     id: `${PROVIDER_LABEL[provider]}:${ticker}`,
     provider,
     ticker,
     name: ticker.replace(/^frx|^cry/, ''),
     description: ticker,
-    assetClass: provider === 'binance' ? 'crypto' : provider === 'yahoo' ? 'stocks' : provider === 'demo' ? 'demo' : 'synthetic',
+    assetClass: provider === 'binance' ? 'crypto' : provider === 'yahoo' ? 'stocks' : provider === 'demo' ? 'demo' : provider === 'csv' ? 'forex' : 'synthetic',
     precision: 2,
     contractSize: 1,
     session: provider === 'binance' ? '24x7' : 'exchange',

@@ -30,7 +30,7 @@ export class BarStore {
   ) {
     const earliest = provider.earliest?.(symbol, tf);
     if (earliest !== undefined) this.startTime = alignTime(earliest, tf);
-    this.cacheKey = provider.id === 'demo' || tf.unit === 's' ? null : `${provider.id}|${symbol.ticker}|${tfToString(tf)}`;
+    this.cacheKey = provider.id === 'demo' || provider.id === 'csv' || tf.unit === 's' ? null : `${provider.id}|${symbol.ticker}|${tfToString(tf)}`;
     // as velas guardadas da última vez entram antes de qualquer pedido (a fila espera por elas)
     if (this.cacheKey && currentBarDb()) this.queue = this.hydrate();
   }

@@ -36,7 +36,7 @@ const sym = resolveSymbol('DEMO:SIMFX');
 
 describe('DataFeed', () => {
   it('escolhe o timeframe nativo certo', () => {
-    const feed = new DataFeed({ demo: fakeProvider(), binance: fakeProvider(), deriv: fakeProvider(), yahoo: fakeProvider() });
+    const feed = new DataFeed({ demo: fakeProvider(), binance: fakeProvider(), deriv: fakeProvider(), yahoo: fakeProvider(), csv: fakeProvider() });
     expect(feed.nativeTf(sym, '15m')).toEqual(parseTf('5m'));
     expect(feed.nativeTf(sym, '4h')).toEqual(parseTf('1h'));
     expect(feed.nativeTf(sym, '1W')).toEqual(parseTf('1D'));
@@ -45,7 +45,7 @@ describe('DataFeed', () => {
 
   it('carrega histórico agregado e reaproveita a cache', async () => {
     const p = fakeProvider();
-    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p });
+    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p, csv: p });
     const to = T('2024-03-13T12:00:00Z');
     const r = await feed.history(sym, '15m', to, 100);
     expect(r.bars.length).toBe(100);
@@ -62,7 +62,7 @@ describe('DataFeed', () => {
 
   it('constrói barras parciais para trocar de timeframe a meio do replay', async () => {
     const p = fakeProvider();
-    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p });
+    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p, csv: p });
     const open = T('2024-03-13T08:00:00Z');
     const cursor = T('2024-03-13T10:37:00Z');
     expect(feed.peekPartial(sym, '4h', open, cursor)).toBeNull();
@@ -82,7 +82,7 @@ describe('DataFeed', () => {
 
   it('barra parcial semanal combina dias, horas e minutos', async () => {
     const p = fakeProvider();
-    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p });
+    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p, csv: p });
     const open = T('2024-03-11T00:00:00Z');
     const cursor = T('2024-03-13T10:37:00Z');
     await feed.preparePartial(sym, '1W', open, cursor);
@@ -95,7 +95,7 @@ describe('DataFeed', () => {
 
   it('peekRange só responde com dados em cache', async () => {
     const p = fakeProvider();
-    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p });
+    const feed = new DataFeed({ demo: p, binance: p, deriv: p, yahoo: p, csv: p });
     const from = T('2024-03-13T00:00:00Z');
     const to = T('2024-03-14T00:00:00Z');
     expect(feed.peekRange(sym, '1h', from, to)).toBeNull();

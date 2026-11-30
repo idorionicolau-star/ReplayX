@@ -15,6 +15,7 @@ interface UiState {
   indicatorSettings: { chart: number; uid: string } | null;
   drawingSettings: { symbolId: string; id: string; tab?: 'style' | 'text' | 'coords' | 'levels' | 'visibility' } | null;
   settings: boolean;
+  csvImport: boolean;
   gotoDate: boolean;
   shortcuts: boolean;
   contextMenu: ContextMenuState | null;
@@ -38,6 +39,7 @@ export const useUi = create<UiState>((set) => ({
   indicatorSettings: null,
   drawingSettings: null,
   settings: false,
+  csvImport: false,
   gotoDate: false,
   shortcuts: false,
   contextMenu: null,

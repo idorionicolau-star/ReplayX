@@ -8,7 +8,7 @@ export interface Bar {
   volume?: number;
 }
 
-export type ProviderId = 'binance' | 'deriv' | 'yahoo' | 'demo';
+export type ProviderId = 'binance' | 'deriv' | 'yahoo' | 'demo' | 'csv';
 
 export type AssetClass =
   | 'synthetic'
