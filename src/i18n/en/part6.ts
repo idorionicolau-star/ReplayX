@@ -55,4 +55,12 @@ export const EN_6: Record<string, string> = {
   'Caixas em que o preço foi ao alvo ou ao stop sem chegar a esta entrada': 'Boxes where price went to the target or stop without reaching this entry',
   '(a tua)': '(yours)',
   '0% é o extremo do movimento e 100% a origem (onde está o stop): 50% é o centro, 90% está quase no stop. O stop e o alvo ficam nos mesmos preços; por isso entrar mais fundo dá mais RR, mas há mais caixas em que o preço não chega lá (não entrou). A entrada é uma ordem limite dentro da margem da caixa.': '0% is the extreme of the move and 100% the origin (where the stop is): 50% is the middle, 90% is almost at the stop. Stop and target stay at the same prices, so a deeper entry gives more RR, but in more boxes price never gets there (not filled). The entry is a limit order within the box margin.',
+  'Não consegui apagar da nuvem: apague-a depois, ligado à internet.': 'I could not delete it from the cloud: delete it later while online.',
+  'Entre na sua conta para sincronizar.': 'Sign in to your account to sync.',
+  'Sincronizar com a minha conta (para abrir no telemóvel)': 'Sync with my account (to open on my phone)',
+  'Sincronizar': 'Sync',
+  'Guarda uma cópia comprimida na sua conta, só sua': 'Saves a compressed copy in your account, only yours',
+  'A sincronizar com a conta…': 'Syncing with your account…',
+  '"{0}" é grande demais para a nuvem. Importe um intervalo maior (M5 ou M15) ou menos anos.': '"{0}" is too big for the cloud. Import a larger interval (M5 or M15) or fewer years.',
+  'A cópia da nuvem de "{0}" está incompleta.': 'The cloud copy of "{0}" is incomplete.',
 };

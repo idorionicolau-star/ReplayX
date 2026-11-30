@@ -7,6 +7,7 @@ import { useDrawings } from '@/store/drawings';
 import { useUi } from '@/store/ui';
 import { useAuth } from '@/lib/auth';
 import { startSync, stopSync } from '@/lib/cloud';
+import { startCsvSync, stopCsvSync } from '@/lib/csvCloud';
 import { setChartTf } from '@/lib/gates';
 import { startBilling, usePlan } from '@/lib/billing';
 import { UpgradeDialog } from '@/components/dialogs/UpgradeDialog';
@@ -180,8 +181,14 @@ export function Terminal() {
   }, [theme]);
 
   useEffect(() => {
-    if (user && !user.guest) void startSync(user.uid);
-    return () => stopSync();
+    if (user && !user.guest) {
+      void startSync(user.uid);
+      startCsvSync(user.uid);
+    }
+    return () => {
+      stopSync();
+      stopCsvSync();
+    };
   }, [user]);
 
   useEffect(() => {

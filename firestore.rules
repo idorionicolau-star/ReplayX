@@ -27,6 +27,30 @@ service cloud.firestore {
       allow delete: if isOwner(uid);
     }
 
+    // Velas importadas de CSV (só as séries com "Sincronizar" ligado): uma ficha "{TICKER}.meta" e os pedaços "{TICKER}.0", ".1"…
+    // O dono lê, escreve e apaga; cada pedaço tem no máximo 900 KB (limite do Firestore: 1 MB por documento).
+    match /replayx_users/{uid}/csv/{id} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && id.matches('^[A-Z0-9._-]{1,24}[.](meta|[0-9]{1,2})$')
+        && (
+          (id.matches('^.*[.]meta$')
+            && request.resource.data.keys().hasOnly(['kind', 'info', 'tf', 'count', 'chunks', 'savedAt', 'bytes'])
+            && request.resource.data.kind == 'meta'
+            && request.resource.data.info is string && request.resource.data.info.size() < 2000
+            && request.resource.data.tf is string
+            && request.resource.data.count is int
+            && request.resource.data.chunks is int && request.resource.data.chunks <= 40)
+          ||
+          (!id.matches('^.*[.]meta$')
+            && request.resource.data.keys().hasOnly(['kind', 'i', 'data'])
+            && request.resource.data.kind == 'chunk'
+            && request.resource.data.i is int
+            && request.resource.data.data is bytes && request.resource.data.data.size() <= 900000)
+        );
+      allow delete: if isOwner(uid);
+    }
+
     // Tudo o resto fica fechado.
     match /{document=**} {
       allow read, write: if false;
