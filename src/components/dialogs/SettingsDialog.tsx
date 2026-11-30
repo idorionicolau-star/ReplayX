@@ -234,6 +234,10 @@ export function SettingsDialog() {
           <Row label={tr('Pausar quando uma ordem executa')}>
             <Switch checked={pauseOnFill} onChange={(v) => useReplay.setState({ pauseOnFill: v })} />
           </Row>
+          <div className="pt-3 pb-1 text-[11px] font-semibold text-muted uppercase">{tr('Vários aparelhos')}</div>
+          <Row label={tr('Replay e desenhos em tempo real entre os meus aparelhos (mesma conta)')}>
+            <Switch checked={s.liveSync} onChange={(v) => s.set({ liveSync: v })} />
+          </Row>
           <div className="pt-3 pb-1 text-[11px] font-semibold text-muted uppercase">{tr('Disciplina')}</div>
           <Row label={tr('Modo lento: sem reprodução automática e com tempo mínimo entre passos')}>
             <Switch checked={s.slowMode} onChange={(v) => s.set({ slowMode: v })} />

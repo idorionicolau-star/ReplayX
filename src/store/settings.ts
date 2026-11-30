@@ -56,6 +56,8 @@ export interface SettingsState {
   /** Modo disciplina do replay: sem reprodução automática e com um tempo mínimo (segundos) entre passos. */
   slowMode: boolean;
   slowSeconds: number;
+  /** Replay e desenhos em tempo real entre os aparelhos da mesma conta. */
+  liveSync: boolean;
   timezone: string;
   upColor: string;
   downColor: string;
@@ -150,6 +152,7 @@ export const useSettings = create<SettingsState>()(
       pauseLosses: 3,
       pauseDayLossR: 3,
       slowMode: false,
+      liveSync: true,
       slowSeconds: 3,
       timezone: 'local',
       upColor: '#089981',

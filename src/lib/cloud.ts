@@ -1,6 +1,6 @@
 'use client';
 import { create } from 'zustand';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 import type { StoreApi, UseBoundStore } from 'zustand';
 import { db } from './firebase';
 import { useSettings } from '@/store/settings';
@@ -51,6 +51,9 @@ const ENTRIES: Entry[] = [
 ];
 
 const MAX_BYTES = 900_000;
+/** Estas chaves também chegam em tempo real do outro aparelho (onSnapshot), sem recarregar. */
+const LIVE = new Set(['drawings', 'trading']);
+const lastSeen = new Map<string, number>();
 let currentUid: string | null = null;
 let unsubs: (() => void)[] = [];
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -125,15 +128,35 @@ export async function startSync(uid: string) {
   }
   if (!denied && useSync.getState().state === 'syncing') useSync.setState({ state: 'ok', at: Date.now() });
   for (const e of ENTRIES) {
-    let last = Number(e.store.getState().updatedAt) || 0;
+    lastSeen.set(e.key, Number(e.store.getState().updatedAt) || 0);
     unsubs.push(
       e.store.subscribe((s) => {
         const at = Number(s.updatedAt) || 0;
-        if (at !== last) {
-          last = at;
+        if (at !== lastSeen.get(e.key)) {
+          lastSeen.set(e.key, at);
           schedule(e);
         }
       }),
+    );
+    if (!LIVE.has(e.key)) continue;
+    unsubs.push(
+      onSnapshot(
+        ref(uid, e.key),
+        (snap) => {
+          // o eco das nossas escritas, o que ainda vamos enviar e o que não é mais recente: ignora-se
+          if (!useSettings.getState().liveSync || snap.metadata.hasPendingWrites || !snap.exists() || timers.has(e.key)) return;
+          const remote = snap.data() as { data: string; updatedAt: number };
+          if ((remote.updatedAt ?? 0) <= (Number(e.store.getState().updatedAt) || 0)) return;
+          try {
+            const parsed = JSON.parse(remote.data) as Record<string, unknown>;
+            lastSeen.set(e.key, Number(parsed.updatedAt) || remote.updatedAt); // não devolver o que acabou de chegar
+            e.store.setState(parsed);
+          } catch {
+            /* documento ilegível: ignora */
+          }
+        },
+        () => undefined,
+      ),
     );
   }
 }

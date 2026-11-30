@@ -8,6 +8,7 @@ import { useUi } from '@/store/ui';
 import { useAuth } from '@/lib/auth';
 import { startSync, stopSync } from '@/lib/cloud';
 import { startCsvSync, stopCsvSync } from '@/lib/csvCloud';
+import { startReplaySync, stopReplaySync } from '@/lib/replaySync';
 import { setChartTf } from '@/lib/gates';
 import { startBilling, usePlan } from '@/lib/billing';
 import { UpgradeDialog } from '@/components/dialogs/UpgradeDialog';
@@ -184,10 +185,12 @@ export function Terminal() {
     if (user && !user.guest) {
       void startSync(user.uid);
       startCsvSync(user.uid);
+      startReplaySync(user.uid);
     }
     return () => {
       stopSync();
       stopCsvSync();
+      stopReplaySync();
     };
   }, [user]);
 

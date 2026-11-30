@@ -21,7 +21,7 @@ service cloud.firestore {
     match /replayx_users/{uid}/state/{key} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
-        && key in ['settings', 'workspace', 'drawings', 'trading', 'strategies', 'alerts']
+        && key in ['settings', 'workspace', 'drawings', 'trading', 'strategies', 'alerts', 'replay']
         && request.resource.data.keys().hasOnly(['data', 'updatedAt', 'savedAt'])
         && request.resource.data.data is string;
       allow delete: if isOwner(uid);
