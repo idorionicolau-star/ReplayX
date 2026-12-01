@@ -5,15 +5,15 @@ import { useWorkspace } from '@/store/workspace';
 import { useSettings } from '@/store/settings';
 import { useReplay } from '@/replay/engine';
 import { resolveSymbol } from '@/core/symbols';
-import { costInPrice, COST_UNIT_LABEL, resolveCost } from '@/core/costs';
-import { parseTf, tfSeconds } from '@/core/timeframes';
-import { cancelLab, learn, loadAllBars, loadLab, saveLab, type LabPhase } from '@/core/lab/client';
+import { cancelLab, type LabPhase } from '@/core/lab/client';
+import { labCost, learnMarket } from '@/core/lab/run';
+import { modelUsable } from '@/core/lab/live';
+import { getLab, labKey, putLab, useLab } from '@/store/lab';
 import type { LabResult, RuleOut } from '@/core/lab/discover';
 import { describeRule, STATUS_LABEL } from '@/core/lab/describe';
 import { cn } from '@/components/ui/cn';
 import { tr } from '@/i18n';
 
-type Saved = LabResult & { learnedAt: number; costLabel: string };
 
 const signed = (v: number, d = 2) => `${v >= 0 ? '+' : ''}${v.toFixed(d)}`;
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
@@ -78,50 +78,49 @@ export function LabPanel() {
   const cfg = useWorkspace((s) => s.charts[s.active]);
   const costMode = useSettings((s) => s.costMode);
   const costOverride = useSettings((s) => s.costOverride);
+  const labSignals = useSettings((s) => s.labSignals);
+  const labAutoLearn = useSettings((s) => s.labAutoLearn);
+  const setSettings = useSettings((s) => s.set);
   const replayOn = useReplay((s) => s.active && !s.selecting && s.cursor !== null);
   const cursor = useReplay((s) => s.cursor);
+  const running = useLab((s) => s.running);
+  const auto = useLab((s) => s.auto);
+  useLab((s) => s.version); // volta a desenhar quando um modelo novo é guardado
   const sym = cfg ? resolveSymbol(cfg.symbolId) : null;
   const tf = cfg?.tf ?? '15m';
   const [max, setMax] = useState(100_000);
   const [busy, setBusy] = useState<{ phase: LabPhase; done: number; total: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [fresh, setFresh] = useState<Record<string, Saved>>({});
   const [showAll, setShowAll] = useState(false);
 
-  const key = `${cfg?.symbolId}|${tf}`;
-  // o último resultado guardado deste mercado/timeframe (ou o que acabou de ser aprendido)
-  const stored = useMemo(() => (cfg ? loadLab(cfg.symbolId, tf) : null), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const res = fresh[key] ?? stored;
+  // no replay o modelo é outro: aprendeu só até ao cursor
+  const key = cfg ? labKey(cfg.symbolId, tf, replayOn) : '';
+  const res = key ? getLab(key) : null;
+  const usable = modelUsable(res, replayOn ? cursor : null);
 
-  const { cost } = useMemo(() => resolveCost(sym, costMode, costOverride), [sym, costMode, costOverride]);
-  const costLabel = cost ? `${String(cost.value).replace('.', ',')} ${COST_UNIT_LABEL[cost.unit]}` : tr('sem custo');
+  const cost = useMemo(() => (sym ? labCost(sym, costMode, costOverride) : null), [sym, costMode, costOverride]);
+  const costLabel = cost?.label ?? tr('sem custo');
 
   const run = async () => {
-    if (!sym || !cfg) return;
+    if (!sym || !cfg || !cost || running) return;
     const k = key;
     setErr(null);
-    setBusy({ phase: 'loading', done: 0, total: max });
+    useLab.setState({ running: k });
     try {
-      const bars = await loadAllBars(sym, tf, max, (n) => setBusy({ phase: 'loading', done: n, total: max }), undefined, replayOn && cursor !== null ? cursor : undefined);
-      if (bars.length < 3000) {
-        setErr(tr('Só há {0} velas deste mercado neste timeframe. Preciso de pelo menos 3 000: importe mais histórico (M1 do MT5) ou use um timeframe menor.', bars.length));
-        setBusy(null);
-        return;
-      }
-      const c = cost ? (cost.unit === 'pct' ? { kind: 'frac' as const, value: cost.value / 100 } : { kind: 'price' as const, value: costInPrice(cost, sym, 1) }) : { kind: 'price' as const, value: 0 };
-      const out = await learn(bars, tfSeconds(parseTf(tf)), c, undefined, (phase, done, total) => setBusy({ phase, done, total }));
-      const saved: Saved = { ...out, learnedAt: Date.now(), costLabel };
-      saveLab(cfg.symbolId, tf, saved);
-      setFresh((m) => ({ ...m, [k]: saved }));
+      const r = await learnMarket(sym, tf, max, cost, replayOn && cursor !== null ? cursor : undefined, (phase, done, total) => setBusy({ phase, done, total }));
+      if (r.ok) putLab(k, r.res);
+      else setErr(r.error);
     } catch (e) {
       if ((e as Error).name !== 'AbortError') setErr((e as Error).message || tr('Falha ao aprender.'));
     } finally {
+      useLab.setState({ running: null });
       setBusy(null);
     }
   };
 
   const stop = () => {
     cancelLab();
+    useLab.setState({ running: null });
     setBusy(null);
   };
 
@@ -137,6 +136,7 @@ export function LabPanel() {
             : tr('A escolher as regras de agora…');
 
   const v = res ? verdict(res) : null;
+  const progress = busy ?? { phase: 'learn' as LabPhase, done: 0, total: 0 };
   const rules = res ? (showAll ? res.rules : res.rules.filter((r) => r.status !== 'failing').slice(0, 12)) : [];
 
   return (
@@ -166,17 +166,34 @@ export function LabPanel() {
             {tr('Custo')}: {costLabel}
           </span>
         </div>
-        {!cost && (
+        {cost?.none && (
           <div className="text-[11px] text-warn" data-testid="lab-nocost">
             {tr('Sem custo definido: os resultados vão parecer melhores do que são. Ponha o custo (spread + comissão) no selo do Backtest deste símbolo.')}
           </div>
         )}
         {replayOn && <div className="text-[11px] text-warn">{tr('Replay ativo: aprende só até à vela atual do replay (não vê o que vem a seguir).')}</div>}
-        {busy ? (
+        <div className="flex flex-col gap-1 text-[12px]">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={labSignals} onChange={(e) => setSettings({ labSignals: e.target.checked })} data-testid="lab-signals-toggle" />
+            {tr('Desenhar as caixas dos sinais no gráfico (só regras confirmadas)')}
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={labAutoLearn} onChange={(e) => setSettings({ labAutoLearn: e.target.checked })} />
+            {tr('No replay, reaprender sozinho à medida que avança')}
+          </label>
+        </div>
+        {auto && replayOn && (
+          <div className="text-[11px] text-muted" data-testid="lab-auto">
+            {running && !busy ? '⏳ ' : ''}
+            {auto}
+          </div>
+        )}
+        {res && !usable && replayOn && <div className="text-[11px] text-warn">{tr('Este modelo aprendeu velas depois do cursor: não dá sinais aqui até reaprender até ao cursor.')}</div>}
+        {busy || (running && running === key) ? (
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
               <div className="h-1.5 flex-1 overflow-hidden rounded bg-hover">
-                <div className="h-full bg-accent transition-all" style={{ width: `${busy.total ? Math.min(100, ((busy.done + (busy.phase === 'learn' ? 0.5 : 0)) / busy.total) * 100) : 10}%` }} />
+                <div className="h-full bg-accent transition-all" style={{ width: `${progress.total ? Math.min(100, ((progress.done + (progress.phase === 'learn' ? 0.5 : 0)) / progress.total) * 100) : 10}%` }} />
               </div>
               <button type="button" onClick={stop} className="flex items-center gap-1 rounded border border-line px-2 py-1 text-[12px] hover:bg-hover">
                 <Square size={12} />
@@ -184,7 +201,7 @@ export function LabPanel() {
               </button>
             </div>
             <div className="text-[12px] text-muted" data-testid="lab-progress">
-              {phaseText(busy)}
+              {busy ? phaseText(busy) : (auto ?? tr('A aprender…'))}
             </div>
           </div>
         ) : (

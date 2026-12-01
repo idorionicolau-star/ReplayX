@@ -151,4 +151,12 @@ export const EN_7: Record<string, string> = {
   'Nova (sem prova)': 'New (unproven)',
   'Falhou fora da amostra': 'Failed out of sample',
   'Sem custo definido: os resultados vão parecer melhores do que são. Ponha o custo (spread + comissão) no selo do Backtest deste símbolo.': 'No cost set: results will look better than they are. Set the cost (spread + commission) in this symbol’s Backtest badge.',
+  'A aprender até à vela atual do replay…': 'Learning up to the current replay candle…',
+  'Modelo do replay aprendido até {0}.': 'Replay model learned up to {0}.',
+  'Laboratório: {0}': 'Lab: {0}',
+  'Sinal do laboratório: {0} {1} (alvo 1:{2})': 'Lab signal: {0} {1} (target 1:{2})',
+  'Desenhar as caixas dos sinais no gráfico (só regras confirmadas)': 'Draw the signal boxes on the chart (confirmed rules only)',
+  'No replay, reaprender sozinho à medida que avança': 'In replay, relearn automatically as it moves forward',
+  'Este modelo aprendeu velas depois do cursor: não dá sinais aqui até reaprender até ao cursor.': 'This model learned candles after the cursor: no signals here until it relearns up to the cursor.',
+  'A aprender…': 'Learning…',
 };

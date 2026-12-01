@@ -208,7 +208,7 @@ export function fitEdges(col: Float32Array, from: number, to: number, k: number)
 
 const NONE = 255;
 
-function binOf(v: number, edges: readonly number[]): number {
+export function binOf(v: number, edges: readonly number[]): number {
   if (Number.isNaN(v)) return NONE;
   let i = 0;
   while (i < edges.length && v > edges[i]) i++;
