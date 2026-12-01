@@ -181,7 +181,7 @@ function CsvImportDialog() {
           </p>
           <div>
             <input ref={fileRef} type="file" multiple accept=".csv,.txt,text/csv,text/plain" className="hidden" data-testid="csv-file" onChange={(e) => void pick(e.target.files)} />
-            <button type="button" onClick={() => fileRef.current?.click()} className="h-9 rounded-md bg-accent px-4 text-[13px] font-semibold text-white hover:brightness-110">
+            <button type="button" onClick={() => fileRef.current?.click()} className="h-9 rounded-md bg-accent px-4 text-[13px] font-semibold text-on-accent hover:bg-accent-hover">
               {fileName ? tr('Escolher outros ficheiros') : tr('Escolher ficheiros CSV')}
             </button>
             {fileName && <span className="ml-3 text-muted">{fileName}</span>}
@@ -253,7 +253,7 @@ function CsvImportDialog() {
                 <input type="checkbox" checked={cloud && canCloud} disabled={!canCloud} onChange={(e) => setCloud(e.target.checked)} data-testid="csv-cloud" />
                 {tr('Sincronizar com a minha conta (para abrir no telemóvel)')}
               </label>
-              <button type="button" disabled={!canSave} onClick={() => void save()} className={cn('h-9 rounded-md px-4 text-[13px] font-semibold text-white', canSave ? 'bg-accent hover:brightness-110' : 'bg-accent/40')} data-testid="csv-save">
+              <button type="button" disabled={!canSave} onClick={() => void save()} className={cn('h-9 rounded-md px-4 text-[13px] font-semibold text-on-accent', canSave ? 'bg-accent hover:brightness-110' : 'bg-accent/40')} data-testid="csv-save">
                 {saving ? tr('A guardar…') : tr('Importar e abrir')}
               </button>
             </div>

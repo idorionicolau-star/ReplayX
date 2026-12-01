@@ -1,0 +1,281 @@
+'use client';
+import { useMemo, useState } from 'react';
+import { Brain, Square } from 'lucide-react';
+import { useWorkspace } from '@/store/workspace';
+import { useSettings } from '@/store/settings';
+import { useReplay } from '@/replay/engine';
+import { resolveSymbol } from '@/core/symbols';
+import { costInPrice, COST_UNIT_LABEL, resolveCost } from '@/core/costs';
+import { parseTf, tfSeconds } from '@/core/timeframes';
+import { cancelLab, learn, loadAllBars, loadLab, saveLab, type LabPhase } from '@/core/lab/client';
+import type { LabResult, RuleOut } from '@/core/lab/discover';
+import { describeRule, STATUS_LABEL } from '@/core/lab/describe';
+import { cn } from '@/components/ui/cn';
+import { tr } from '@/i18n';
+
+type Saved = LabResult & { learnedAt: number; costLabel: string };
+
+const signed = (v: number, d = 2) => `${v >= 0 ? '+' : ''}${v.toFixed(d)}`;
+const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
+const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+
+function Curve({ curve }: { curve: number[] }) {
+  if (curve.length < 2) return null;
+  const W = 260;
+  const H = 54;
+  const min = Math.min(0, ...curve);
+  const max = Math.max(0, ...curve);
+  const span = max - min || 1;
+  const x = (i: number) => (i / (curve.length - 1)) * W;
+  const y = (v: number) => H - ((v - min) / span) * (H - 4) - 2;
+  const up = curve[curve.length - 1] >= 0;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-14 w-full" role="img" aria-label={tr('Curva fora da amostra')}>
+      <line x1="0" x2={W} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity=".25" strokeDasharray="3 3" />
+      <polyline points={curve.map((v, i) => `${x(i)},${y(v)}`).join(' ')} fill="none" stroke={up ? '#089981' : '#f23645'} strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+function verdict(r: LabResult): { tone: 'up' | 'warn' | 'down'; text: string } {
+  const conf = r.rules.filter((x) => x.status === 'confirmed').length;
+  if (r.system.n < 30) return { tone: 'warn', text: tr('Poucas operações para concluir alguma coisa. Use mais histórico (importe o M1 do MT5) ou um timeframe menor.') };
+  if (conf > 0 && r.system.mean > 0 && r.system.p < 0.05) return { tone: 'up', text: tr('Encontrei vantagem neste mercado: {0} regras confirmadas em períodos que o sistema nunca tinha visto.', conf) };
+  if (r.system.mean > 0) return { tone: 'warn', text: tr('Há sinais promissores, mas ainda sem prova: pode ser sorte. Não opere com dinheiro real só com isto.') };
+  return { tone: 'down', text: tr('Neste mercado e timeframe não encontrei nada que funcione depois de custos. Não opere estas regras.') };
+}
+
+function RuleRow({ r }: { r: RuleOut }) {
+  const d = describeRule(r);
+  const tone = r.status === 'confirmed' ? 'text-up' : r.status === 'failing' ? 'text-down' : r.status === 'promising' ? 'text-warn' : 'text-muted';
+  return (
+    <li className="rounded-md border border-line p-2.5" data-testid="lab-rule">
+      <div className={cn('mb-1 text-[11px] font-semibold', tone)}>
+        {STATUS_LABEL()[r.status]}
+        {r.current && <span className="ml-2 rounded bg-hover px-1.5 py-0.5 text-[10px] font-normal text-text">{tr('ativa agora')}</span>}
+      </div>
+      <div className="text-[12px] leading-snug">
+        <span className="text-muted">{tr('Quando')}</span> {d.when}
+      </div>
+      <div className="mt-0.5 text-[12px] leading-snug">
+        <span className="text-muted">{tr('Então')}</span> {d.action}
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted tnum">
+        <span>
+          {tr('Fora da amostra')}: {r.oos.n} {tr('trades')} · {tr('acerto')} {pct(r.oos.wins, r.oos.n)} · <b className={r.oos.mean > 0 ? 'text-up' : 'text-down'}>{signed(r.oos.mean)}R</b> {tr('por trade')}
+        </span>
+        {r.train && (
+          <span>
+            {tr('No treino')}: {r.train.n} · {pct(r.train.wins, r.train.n)} · {signed(r.train.mean)}R
+          </span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+export function LabPanel() {
+  const cfg = useWorkspace((s) => s.charts[s.active]);
+  const costMode = useSettings((s) => s.costMode);
+  const costOverride = useSettings((s) => s.costOverride);
+  const replayOn = useReplay((s) => s.active && !s.selecting && s.cursor !== null);
+  const cursor = useReplay((s) => s.cursor);
+  const sym = cfg ? resolveSymbol(cfg.symbolId) : null;
+  const tf = cfg?.tf ?? '15m';
+  const [max, setMax] = useState(100_000);
+  const [busy, setBusy] = useState<{ phase: LabPhase; done: number; total: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<Record<string, Saved>>({});
+  const [showAll, setShowAll] = useState(false);
+
+  const key = `${cfg?.symbolId}|${tf}`;
+  // o último resultado guardado deste mercado/timeframe (ou o que acabou de ser aprendido)
+  const stored = useMemo(() => (cfg ? loadLab(cfg.symbolId, tf) : null), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const res = fresh[key] ?? stored;
+
+  const { cost } = useMemo(() => resolveCost(sym, costMode, costOverride), [sym, costMode, costOverride]);
+  const costLabel = cost ? `${String(cost.value).replace('.', ',')} ${COST_UNIT_LABEL[cost.unit]}` : tr('sem custo');
+
+  const run = async () => {
+    if (!sym || !cfg) return;
+    const k = key;
+    setErr(null);
+    setBusy({ phase: 'loading', done: 0, total: max });
+    try {
+      const bars = await loadAllBars(sym, tf, max, (n) => setBusy({ phase: 'loading', done: n, total: max }), undefined, replayOn && cursor !== null ? cursor : undefined);
+      if (bars.length < 3000) {
+        setErr(tr('Só há {0} velas deste mercado neste timeframe. Preciso de pelo menos 3 000: importe mais histórico (M1 do MT5) ou use um timeframe menor.', bars.length));
+        setBusy(null);
+        return;
+      }
+      const c = cost ? (cost.unit === 'pct' ? { kind: 'frac' as const, value: cost.value / 100 } : { kind: 'price' as const, value: costInPrice(cost, sym, 1) }) : { kind: 'price' as const, value: 0 };
+      const out = await learn(bars, tfSeconds(parseTf(tf)), c, undefined, (phase, done, total) => setBusy({ phase, done, total }));
+      const saved: Saved = { ...out, learnedAt: Date.now(), costLabel };
+      saveLab(cfg.symbolId, tf, saved);
+      setFresh((m) => ({ ...m, [k]: saved }));
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setErr((e as Error).message || tr('Falha ao aprender.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const stop = () => {
+    cancelLab();
+    setBusy(null);
+  };
+
+  const phaseText = (b: NonNullable<typeof busy>) =>
+    b.phase === 'loading'
+      ? tr('A ler o histórico… {0} velas', b.done.toLocaleString('pt-PT'))
+      : b.phase === 'features'
+        ? tr('A medir o mercado vela a vela…')
+        : b.phase === 'outcomes'
+          ? tr('A calcular o que teria acontecido a cada operação…')
+          : b.phase === 'learn'
+            ? tr('A aprender e a confirmar: período {0} de {1}', b.done + 1, b.total)
+            : tr('A escolher as regras de agora…');
+
+  const v = res ? verdict(res) : null;
+  const rules = res ? (showAll ? res.rules : res.rules.filter((r) => r.status !== 'failing').slice(0, 12)) : [];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 text-[13px] md:flex-row" data-testid="lab-panel">
+      <div className="flex shrink-0 flex-col gap-3 md:w-[360px]">
+        <div>
+          <div className="flex items-center gap-2 text-[14px] font-semibold">
+            <Brain size={16} />
+            {tr('Laboratório')} · {sym?.name ?? '—'} {tf}
+          </div>
+          <p className="mt-1 text-[12px] leading-relaxed text-muted">
+            {tr('O sistema percorre o histórico deste mercado vela a vela, só com o que já tinha acontecido. Descobre regras num período e confirma-as no seguinte, que nunca viu. Só conta o que funciona fora de onde foi descoberto, depois de custos.')}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <label className="flex items-center gap-1.5">
+            <span className="text-muted">{tr('Velas')}</span>
+            <select value={max} onChange={(e) => setMax(Number(e.target.value))} disabled={!!busy} className="h-7 rounded border border-line bg-transparent px-1.5" data-testid="lab-max">
+              {[20_000, 50_000, 100_000, 150_000].map((n) => (
+                <option key={n} value={n}>
+                  {n.toLocaleString('pt-PT')}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="text-muted">
+            {tr('Custo')}: {costLabel}
+          </span>
+        </div>
+        {!cost && (
+          <div className="text-[11px] text-warn" data-testid="lab-nocost">
+            {tr('Sem custo definido: os resultados vão parecer melhores do que são. Ponha o custo (spread + comissão) no selo do Backtest deste símbolo.')}
+          </div>
+        )}
+        {replayOn && <div className="text-[11px] text-warn">{tr('Replay ativo: aprende só até à vela atual do replay (não vê o que vem a seguir).')}</div>}
+        {busy ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <div className="h-1.5 flex-1 overflow-hidden rounded bg-hover">
+                <div className="h-full bg-accent transition-all" style={{ width: `${busy.total ? Math.min(100, ((busy.done + (busy.phase === 'learn' ? 0.5 : 0)) / busy.total) * 100) : 10}%` }} />
+              </div>
+              <button type="button" onClick={stop} className="flex items-center gap-1 rounded border border-line px-2 py-1 text-[12px] hover:bg-hover">
+                <Square size={12} />
+                {tr('Parar')}
+              </button>
+            </div>
+            <div className="text-[12px] text-muted" data-testid="lab-progress">
+              {phaseText(busy)}
+            </div>
+          </div>
+        ) : (
+          <button type="button" onClick={() => void run()} disabled={!sym} className="h-9 rounded-md bg-accent px-4 text-[13px] font-semibold text-on-accent hover:bg-accent-hover" data-testid="lab-run">
+            {res ? tr('Aprender outra vez') : tr('Aprender este mercado')}
+          </button>
+        )}
+        {err && (
+          <div className="rounded-md border border-line p-2 text-[12px] text-down" data-testid="lab-error">
+            {err}
+          </div>
+        )}
+        {res && v && (
+          <div className="space-y-2" data-testid="lab-summary">
+            <div className={cn('rounded-md border border-line p-2.5 text-[12px] font-medium leading-snug', v.tone === 'up' ? 'text-up' : v.tone === 'down' ? 'text-down' : 'text-warn')} data-testid="lab-verdict">
+              {v.text}
+            </div>
+            <div className="rounded-md border border-line p-2.5">
+              <div className="mb-1 text-[12px] font-semibold">{tr('Como o sistema teria operado')}</div>
+              <div className="mb-1 text-[11px] text-muted">{tr('Só com o que sabia em cada momento, uma operação de cada vez, já com custos.')}</div>
+              <div className="grid grid-cols-3 gap-y-1 text-[12px] tnum">
+                <span className="text-muted">{tr('Trades')}</span>
+                <span className="text-muted">{tr('Acerto')}</span>
+                <span className="text-muted">{tr('R por trade')}</span>
+                <b>{res.system.n}</b>
+                <b>{pct(res.system.wins, res.system.n)}</b>
+                <b className={res.system.mean > 0 ? 'text-up' : 'text-down'}>{signed(res.system.mean)}R</b>
+                <span className="text-muted">{tr('R total')}</span>
+                <span className="text-muted">{tr('Drawdown')}</span>
+                <span className="text-muted">{tr('Perdas seguidas')}</span>
+                <b className={res.system.total > 0 ? 'text-up' : 'text-down'}>{signed(res.system.total, 1)}R</b>
+                <b>{res.system.maxDD.toFixed(1)}R</b>
+                <b>{res.system.maxLosses}</b>
+              </div>
+              <Curve curve={res.system.curve} />
+              {res.system.years.length > 0 && (
+                <table className="mt-1 w-full text-[11px] tnum">
+                  <tbody>
+                    {res.system.years.map((y) => (
+                      <tr key={y.year} className="text-right">
+                        <td className="text-left text-muted">{y.year}</td>
+                        <td>{y.n}</td>
+                        <td>{pct(y.wins, y.n)}</td>
+                        <td className={y.total > 0 ? 'text-up' : 'text-down'}>{signed(y.total, 1)}R</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <div className="mt-1.5 text-[11px] leading-snug text-faint">
+                {tr('{0} velas de {1} a {2} · custo {3} · {4} regras avaliadas fora da amostra · p = {5} (probabilidade de um resultado assim ser sorte)', res.bars.toLocaleString('pt-PT'), day(res.from), day(res.to), res.costLabel, res.tested, res.system.p < 0.001 ? '<0,001' : res.system.p.toFixed(3).replace('.', ','))}
+              </div>
+            </div>
+            <div className="rounded-md border border-line p-2.5 text-[12px]" data-testid="lab-signal">
+              <div className="mb-1 font-semibold">{tr('Sinal na última vela')}</div>
+              {res.signals.length ? (
+                res.signals.map((s) => (
+                  <div key={s.key} className={s.long ? 'text-up' : 'text-down'}>
+                    {s.long ? tr('Compra') : tr('Venda')} · {tr('entrada')} {s.entry.toFixed(5)} · {tr('stop')} {s.stopPrice.toFixed(5)} · {tr('alvo')} {s.target.toFixed(5)} (1:{String(s.rr).replace('.', ',')})
+                  </div>
+                ))
+              ) : (
+                <div className="text-muted">{tr('Nenhuma regra confirmada se cumpre agora. Ficar de fora também é uma decisão.')}</div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      {res && (
+        <div className="min-w-0 flex-1">
+          <div className="mb-2 flex items-center gap-2">
+            <div className="text-[13px] font-semibold">{tr('Regras que o sistema encontrou')}</div>
+            <label className="ml-auto flex items-center gap-1 text-[11px] text-muted">
+              <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+              {tr('mostrar também as que falharam')}
+            </label>
+          </div>
+          {rules.length ? (
+            <ul className="space-y-2" data-testid="lab-rules">
+              {rules.map((r) => (
+                <RuleRow key={r.key} r={r} />
+              ))}
+            </ul>
+          ) : (
+            <div className="rounded-md border border-line p-3 text-[12px] text-muted">{tr('Nenhuma regra sobreviveu ao teste fora da amostra.')}</div>
+          )}
+          <p className="mt-2 text-[11px] leading-relaxed text-faint">
+            {tr('"Confirmada": positiva em períodos que o sistema nunca tinha visto, descontando o número de regras testadas. "Promissora": positiva mas sem prova (com muitas regras, algumas parecem boas por sorte). As medidas são neutras (posição no intervalo, força das velas, hora, dia, agitação): as combinações foram encontradas pelo sistema.')}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

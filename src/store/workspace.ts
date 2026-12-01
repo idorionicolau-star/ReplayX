@@ -21,7 +21,7 @@ export interface ChartConfig {
 }
 
 export type RightTab = 'watchlist' | 'trade' | 'news' | 'calendar' | 'objects' | 'alerts';
-export type BottomTab = 'tester' | 'script' | 'visual' | 'optimizer' | 'journal';
+export type BottomTab = 'tester' | 'script' | 'visual' | 'optimizer' | 'journal' | 'lab';
 
 export interface Watchlist {
   id: string;

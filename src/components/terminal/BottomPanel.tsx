@@ -1,11 +1,12 @@
 'use client';
-import { ChevronDown, ChevronUp, FlaskConical, Code2, Blocks, Sparkles, NotebookPen } from 'lucide-react';
+import { ChevronDown, ChevronUp, FlaskConical, Code2, Blocks, Sparkles, NotebookPen, Brain } from 'lucide-react';
 import { useWorkspace, type BottomTab } from '@/store/workspace';
 import { StrategyTester } from '@/components/strategy/StrategyTester';
 import { ScriptEditor } from '@/components/strategy/ScriptEditor';
 import { VisualBuilder } from '@/components/strategy/VisualBuilder';
 import { Optimizer } from '@/components/strategy/Optimizer';
 import { Journal } from '@/components/panels/Journal';
+import { LabPanel } from '@/components/lab/LabPanel';
 import { Resizer } from './Resizer';
 import { cn } from '@/components/ui/cn';
 import { tr } from '@/i18n';
@@ -16,6 +17,7 @@ export const BOTTOM_TABS: { id: BottomTab; label: string; icon: typeof Code2 }[]
   { id: 'visual', label: tr('Construtor visual'), icon: Blocks },
   { id: 'script', label: 'Scripts', icon: Code2 },
   { id: 'optimizer', label: tr('Otimizar / Aprender'), icon: Sparkles },
+  { id: 'lab', label: tr('Laboratório'), icon: Brain },
 ];
 
 export function BottomPanel() {
@@ -51,6 +53,7 @@ export function BottomPanel() {
           {tab === 'visual' && <VisualBuilder />}
           {tab === 'optimizer' && <Optimizer />}
           {tab === 'journal' && <Journal />}
+          {tab === 'lab' && <LabPanel />}
         </div>
       )}
     </div>
