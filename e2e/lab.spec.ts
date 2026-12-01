@@ -58,6 +58,17 @@ test('laboratório: aprende um mercado importado, encontra o padrão escondido e
   // a regra fala da hora do padrão escondido
   await expect(page.getByTestId('lab-rules')).toContainText(/entre as (06h e as 09h|12h e as 15h)/);
 
+  // comparar timeframes: aprende também em M5 e aparece na tabela ao lado do M1
+  await page.getByTestId('lab-view-compare').click();
+  for (const tf of ['15m', '30m', '1h']) await page.getByTestId(`lab-cmp-${tf}`).uncheck();
+  await page.getByTestId('lab-cmp-5m').check();
+  await page.getByTestId('lab-cmp-run').click();
+  await expect(page.getByTestId('lab-cmp-status')).toContainText('Feito', { timeout: 200_000 });
+  await expect(page.getByTestId('lab-cmp-row')).toHaveCount(2);
+  await expect(page.getByTestId('lab-cmp-table')).toContainText('5m');
+  await expect(page.getByTestId('lab-cmp-table')).toContainText('1m');
+  await page.getByTestId('lab-view-rules').click();
+
   // o resultado fica guardado: depois de recarregar, aparece sem reaprender
   await page.reload();
   await page.waitForFunction(() => (window as unknown as { __rxCharts?: Map<string, unknown> }).__rxCharts?.size);
