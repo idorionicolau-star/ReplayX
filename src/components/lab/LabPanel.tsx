@@ -12,6 +12,7 @@ import { getLab, labKey, putLab, useLab } from '@/store/lab';
 import type { LabResult, RuleOut } from '@/core/lab/discover';
 import { describeRule, STATUS_LABEL } from '@/core/lab/describe';
 import { cn } from '@/components/ui/cn';
+import { LabCompare } from './LabCompare';
 import { tr } from '@/i18n';
 
 
@@ -92,6 +93,7 @@ export function LabPanel() {
   const [busy, setBusy] = useState<{ phase: LabPhase; done: number; total: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [view, setView] = useState<'rules' | 'compare'>('rules');
 
   // no replay o modelo é outro: aprendeu só até ao cursor
   const key = cfg ? labKey(cfg.symbolId, tf, replayOn) : '';
@@ -270,8 +272,22 @@ export function LabPanel() {
           </div>
         )}
       </div>
-      {res && (
-        <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1">
+        <div className="mb-2 flex gap-1" role="tablist">
+          {(
+            [
+              ['rules', tr('Regras deste mercado')],
+              ['compare', tr('Comparar mercados e timeframes')],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)} className={cn('h-7 rounded-md px-2.5 text-[12px]', view === id ? 'bg-hover font-medium' : 'text-muted hover:bg-hover')} data-testid={`lab-view-${id}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {view === 'compare' && sym && cost ? <LabCompare sym={sym} cost={cost} max={max} /> : null}
+        {view === 'rules' && res && (
+          <div>
           <div className="mb-2 flex items-center gap-2">
             <div className="text-[13px] font-semibold">{tr('Regras que o sistema encontrou')}</div>
             <label className="ml-auto flex items-center gap-1 text-[11px] text-muted">
@@ -292,7 +308,9 @@ export function LabPanel() {
             {tr('"Confirmada": positiva em períodos que o sistema nunca tinha visto, descontando o número de regras testadas. "Promissora": positiva mas sem prova (com muitas regras, algumas parecem boas por sorte). As medidas são neutras (posição no intervalo, força das velas, hora, dia, agitação): as combinações foram encontradas pelo sistema.')}
           </p>
         </div>
-      )}
+        )}
+        {view === 'rules' && !res && <div className="rounded-md border border-line p-3 text-[12px] text-muted">{tr('Ainda não aprendeu este mercado neste timeframe.')}</div>}
+      </div>
     </div>
   );
 }
