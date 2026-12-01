@@ -99,20 +99,42 @@ export function learn(bars: readonly Bar[], tfSec: number, cost: LabRequest['cos
   });
 }
 
-/** Guarda o último resultado de cada mercado/timeframe (para reabrir sem reaprender). */
+/** Resultado guardado: o modelo e como foi aprendido. */
+export type SavedLab = LabResult & { learnedAt: number; costLabel: string; maxBars?: number; replay?: boolean };
+
+/**
+ * Guarda o último resultado de cada mercado/timeframe (para reabrir sem reaprender). Os modelos do replay ficam à
+ * parte: aprenderam só até ao cursor e não podem misturar-se com o modelo de hoje.
+ */
 const KEY = 'rx-lab:';
-export function saveLab(symbolId: string, tf: string, res: LabResult & { learnedAt: number; costLabel: string }) {
+export const labKey = (symbolId: string, tf: string, replay = false) => `${symbolId}|${tf}${replay ? '|replay' : ''}`;
+export function saveLab(key: string, res: SavedLab) {
   try {
-    localStorage.setItem(`${KEY}${symbolId}|${tf}`, JSON.stringify(res));
+    localStorage.setItem(`${KEY}${key}`, JSON.stringify(res));
   } catch {
     /* sem espaço: fica só na memória */
   }
 }
-export function loadLab(symbolId: string, tf: string): (LabResult & { learnedAt: number; costLabel: string }) | null {
+export function loadLab(key: string): SavedLab | null {
   try {
-    const raw = localStorage.getItem(`${KEY}${symbolId}|${tf}`);
-    return raw ? (JSON.parse(raw) as LabResult & { learnedAt: number; costLabel: string }) : null;
+    const raw = localStorage.getItem(`${KEY}${key}`);
+    return raw ? (JSON.parse(raw) as SavedLab) : null;
   } catch {
     return null;
   }
+}
+/** Todos os resultados guardados (para comparar mercados e timeframes). */
+export function listLabs(): { key: string; res: SavedLab }[] {
+  const out: { key: string; res: SavedLab }[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith(KEY)) continue;
+      const r = loadLab(k.slice(KEY.length));
+      if (r) out.push({ key: k.slice(KEY.length), res: r });
+    }
+  } catch {
+    /* sem armazenamento */
+  }
+  return out;
 }

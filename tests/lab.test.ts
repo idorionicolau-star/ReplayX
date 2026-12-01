@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeFeatures, FEATURES } from '@/core/lab/features';
 import { columns, computeOutcomes, type OutcomeGrid } from '@/core/lab/outcomes';
-import { bhPass, normCdf, runLab, schedule } from '@/core/lab/discover';
+import { bhPass, binOf, fitEdges, normCdf, runLab, schedule } from '@/core/lab/discover';
+import { condMatches, matchLast, modelUsable, shouldRelearn, signalRules } from '@/core/lab/live';
 import type { Bar } from '@/core/types';
 
 /** Gerador determinístico (mulberry32) e normal (Box-Muller). */
@@ -144,4 +145,50 @@ describe('laboratório: aprender num período e confirmar no seguinte', () => {
       expect(r.system.mean).toBeLessThan(0.1);
     }
   }, 240_000);
+});
+
+describe('laboratório: sinais em tempo real a partir do modelo', () => {
+  it('a condição de uma categoria é exatamente a mesma do treino (lo < valor ≤ hi)', () => {
+    const col = new Float32Array(Array.from({ length: 500 }, (_, i) => Math.sin(i) * 3));
+    const e = fitEdges(col, 0, 500, 5);
+    for (let b = 0; b <= e.length; b++) {
+      const c = { f: 'move1' as const, b, nb: e.length + 1, lo: b === 0 ? null : e[b - 1], hi: b >= e.length ? null : e[b] };
+      for (const v of col) expect(condMatches(c, v)).toBe(binOf(v, e) === b);
+    }
+    expect(condMatches({ f: 'hour', b: 2, nb: 8, lo: null, hi: null }, 2)).toBe(true);
+    expect(condMatches({ f: 'hour', b: 2, nb: 8, lo: null, hi: null }, 3)).toBe(false);
+    expect(condMatches({ f: 'move1', b: 0, nb: 5, lo: null, hi: 1 }, NaN)).toBe(false);
+  });
+
+  it('o sinal ao vivo na última vela é o mesmo que o motor de aprendizagem dá para essa vela', () => {
+    const all = market(16000, 11, true);
+    // acaba em velas das 13h UTC (dentro da janela do padrão de venda) até haver um sinal; em todas, os dois têm de coincidir
+    let k = all.length - 1;
+    let found = 0;
+    for (let tries = 0; tries < 5 && !found; tries++) {
+      while (new Date(all[k].time * 1000).getUTCHours() !== 13) k--;
+      const bars = all.slice(0, k + 1);
+      const r = runLab(bars, 900, COST);
+      const sigs = matchLast(bars, 900, signalRules(r));
+      expect(sigs.map((s) => s.rule.key)).toEqual(r.signals.map((s) => s.key));
+      if (sigs.length) {
+        found++;
+        expect(sigs[0].time).toBe(bars[bars.length - 1].time);
+        expect(Math.abs(sigs[0].entry - sigs[0].stopPrice) * sigs[0].rule.rr).toBeCloseTo(Math.abs(sigs[0].target - sigs[0].entry), 9);
+      }
+      k -= 4; // vela anterior das 13h noutro dia
+    }
+    expect(found).toBe(1);
+  }, 120_000);
+
+  it('no replay só vale um modelo aprendido ANTES do cursor; reaprende quando viu o futuro ou quando o replay avançou bastante', () => {
+    expect(modelUsable(null, null)).toBe(false);
+    expect(modelUsable({ to: 5000 }, null)).toBe(true); // ao vivo
+    expect(modelUsable({ to: 5000 }, 6000)).toBe(true);
+    expect(modelUsable({ to: 7000 }, 6000)).toBe(false); // viu o futuro do replay
+    expect(shouldRelearn({ to: 7000, bars: 20000 }, 6000, 60)).toBe(true);
+    expect(shouldRelearn({ to: 6000 - 60 * 10, bars: 20000 }, 6000, 60)).toBe(false); // só 10 velas depois
+    expect(shouldRelearn({ to: 6000 - 60 * 2000, bars: 20000 }, 6000, 60)).toBe(true); // 2000 velas depois (≥ 10%)
+    expect(shouldRelearn(null, 6000, 60)).toBe(false);
+  });
 });

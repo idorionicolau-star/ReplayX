@@ -56,6 +56,9 @@ export interface SettingsState {
   /** Modo disciplina do replay: sem reprodução automática e com um tempo mínimo (segundos) entre passos. */
   slowMode: boolean;
   slowSeconds: number;
+  /** Laboratório: desenhar as caixas dos sinais das regras confirmadas e reaprender sozinho no replay. */
+  labSignals: boolean;
+  labAutoLearn: boolean;
   /** Replay e desenhos em tempo real entre os aparelhos da mesma conta. */
   liveSync: boolean;
   timezone: string;
@@ -154,6 +157,8 @@ export const useSettings = create<SettingsState>()(
       slowMode: false,
       liveSync: true,
       slowSeconds: 3,
+      labSignals: true,
+      labAutoLearn: true,
       timezone: 'local',
       upColor: '#089981',
       downColor: '#f23645',
