@@ -195,7 +195,7 @@ function SymbolSearchDialog() {
                   close();
                   useUi.getState().set({ csvImport: true });
                 }}
-                className="h-8 shrink-0 rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-110"
+                className="h-8 shrink-0 rounded-md bg-accent px-3 text-[12px] font-semibold text-on-accent hover:bg-accent-hover"
               >
                 {tr('Importar CSV')}
               </button>
